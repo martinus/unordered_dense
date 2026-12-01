@@ -382,23 +382,24 @@ jobs:
 
   # MinGW stays its own job: every step has to run inside the msys2 shell, and it brings its own
   # compiler, python and meson rather than the ones the build job installs.
+  #
+  # 64 bit only. MSYS2 is phasing out its 32 bit MINGW32 environment with no replacement: by
+  # 2026-11-23 mingw-w64-i686-ccache and mingw-w64-i686-python-pip were gone and both 32 bit legs
+  # failed in pacman, before compiling anything. 32 bit builds are still covered by the two MSVC
+  # 32 bit legs and the gcc and clang 32 bit Linux legs.
   mingw:
     name: MinGW (C++${{ matrix.cxx_standard }}, ${{ matrix.arch_name }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        sys: [mingw64, mingw32]
+        sys: [mingw64]
         cxx_standard: [17, 23]
         include:
           - sys: mingw64
             arch_name: 64bit
             msystem: MINGW64
             prefix: mingw-w64-x86_64
-          - sys: mingw32
-            arch_name: 32bit
-            msystem: MINGW32
-            prefix: mingw-w64-i686
     defaults:
       run:
         shell: msys2 {0}

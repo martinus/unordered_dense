@@ -37,7 +37,7 @@ under the grep phrase given.
 | mutation testing | `scripts/mutate/mutate.py`, bug files in `scripts/mutate/bugs/`; rules in the `mutation-fuzzing` skill |
 | fuzz corpora | `data/fuzz/<target>/`, replayed by the `fuzz` suite on every run; rules in the `mutation-fuzzing` skill |
 | linters | `scripts/lint/all.py` |
-| CI | `.github/workflows/main.yml` (34 legs), `bench.yml` (nine runners, push to `bench`) |
+| CI | `.github/workflows/main.yml` (32 legs), `bench.yml` (nine runners, push to `bench`) |
 
 ## Workflow
 
@@ -46,7 +46,7 @@ under the grep phrase given.
 - **Merge only when told.** "Merge when green": start `.claude/skills/issues/watch_ci.sh N` with
   `run_in_background` (it waits for the runs on the PR's current head; a loop over `gh pr checks`
   exits at once after a push, before any check exists), then merge only if every leg of
-  `gh pr checks N` reads `pass` (34 legs in October 2026); otherwise report. Read the tabular view:
+  `gh pr checks N` reads `pass` (32 legs since December 2026, when MinGW 32 bit was dropped); otherwise report. Read the tabular view:
   the JSON `conclusion` is `""` while pending, not null.
 - **Stacked PR** (edits lines an open PR adds): branch from that branch, `--base <that-branch>`; after
   the first rebase-merges, `git rebase --onto origin/main <first> <second>`, force-push with lease,
