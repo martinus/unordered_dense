@@ -1141,3 +1141,21 @@ the macro that turns the patch on and can be any word for a patch without one.
 measured this way. Prints patched/base, below 1.00 is the patch faster. Two key types at the five
 default sizes take ~25 minutes per compiler. The numbers are in `notes/index-design.md`, "A hint
 for `back()`'s slot" and "Where `hash_bytes` spends its time in the score".
+
+## A value container that grows with realloc (#391)
+
+    AB_CORE=2 AB_BUILD=/home/martinus/gra/x scripts/ab/realloc_vector.sh [-c clang++] [-k u64,big] [-a glibc,tame] [-b 250000,1000000,4000000,16000000] [-w buildfree,rss] [-r rounds] [-o ops per cell] [-v regex]
+    python3 scripts/ab/realloc_vector_table.py out.txt
+
+One binary per (element, malloc setting, variant): `vector` (the plain map), `realloc`
+(`realloc_map` from `include/ankerl/realloc_vector.h`), `segmented` (`segmented_map`, 4 KB
+segments) and `reserved` (the plain map whose value vector is reserved to the final size before the
+build, the ceiling of anything that only changes how the values grow). `-k` picks the element:
+`u64` (16 bytes) or `big` (72). `-a` picks the malloc settings: `glibc` leaves them alone, which is
+what a program gets, and makes every growing block past 128 KB an mmap that realloc grows by
+mremap; `tame` is the `tame_allocator()` every other harness here uses (mmap threshold 64 MB). The
+workloads are a build + destroy inside the clock and the peak RSS of one build in a forked child,
+both an octave geomean of five sizes. The table script prints every variant as a ratio to `vector`.
+Three rounds of all 16 binaries at 250000, 1M and 4M take ~8 minutes, one round at 16M ~8 more;
+`-v 'vector|realloc'` halves both. Smoke with `-b 1000 -r 1 -o 10000`. The numbers are in
+`notes/index-design.md`, "A value container that grows with realloc".

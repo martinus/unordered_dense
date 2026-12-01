@@ -93,6 +93,7 @@ test_sources = [
     'unit/probe_wrap.cpp',
     'unit/pmr.cpp',
     'unit/qt_keywords.cpp',
+    'unit/realloc_vector.cpp',
     'unit/reentrant.cpp',
     'unit/rehash.cpp',
     'unit/replace_key.cpp',
