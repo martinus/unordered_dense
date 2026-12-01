@@ -209,7 +209,8 @@ public:
         return m_capacity;
     }
     [[nodiscard]] static constexpr auto max_size() noexcept -> std::size_t {
-        return static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(T);
+        // (max) in parentheses: <Windows.h> without NOMINMAX defines max as a macro
+        return static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(T);
     }
 
     [[nodiscard]] auto begin() noexcept -> T* {
