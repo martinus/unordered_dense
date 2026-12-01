@@ -1,0 +1,135 @@
+# What realloc_vector.h (#391) must get right, and the test in test/unit/realloc_vector.cpp that
+# notices. Several are only visible to ASan (a use after free, a leak), so run it sanitized:
+#
+#     scripts/mutate/mutate.py --file include/ankerl/realloc_vector.h \
+#         --bugs scripts/mutate/bugs/realloc-vector.txt --test-filter 'realloc*' \
+#         --meson-arg=-Db_sanitize=address,undefined
+
+# the element is made after realloc has freed what the arguments refer to (v.emplace_back(v[0]))
+<<<
+            auto tmp = T(std::forward<Args>(args)...);
+            reallocate(new_capacity);
+            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
+            auto* p = ::new (static_cast<void*>(m_data + m_size)) T(std::move(tmp));
+===
+            reallocate(new_capacity);
+            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
+            auto* p = ::new (static_cast<void*>(m_data + m_size)) T(std::forward<Args>(args)...);
+>>>
+
+# growth by one element instead of doubling: correct, and quadratic. realloc_vector_grows_by_realloc
+# fails at once; under ASan the 300000 entry map after it then runs into the timeout, so the
+# verdict reads "hang"
+<<<
+        return m_capacity * 2;
+===
+        return m_capacity + 1;
+>>>
+
+# the fallback moves with a move that may throw, so a throw leaves half the elements moved from
+<<<
+                ::new (static_cast<void*>(fresh + i)) T(std::move_if_noexcept(old[i]));
+===
+                ::new (static_cast<void*>(fresh + i)) T(std::move(old[i]));
+>>>
+
+# a throw while moving leaks what was already made in the new block
+<<<
+        } catch (...) {
+            std::destroy_n(fresh, i);
+            throw;
+        }
+===
+        } catch (...) {
+            throw;
+        }
+>>>
+
+# the old elements are never destroyed after the fallback moved them (reserve and growth alike)
+<<<
+    void adopt(T* fresh, std::size_t new_capacity) noexcept {
+        destroy_all();
+        std::free(m_data);
+===
+    void adopt(T* fresh, std::size_t new_capacity) noexcept {
+        std::free(m_data);
+>>>
+
+# a throw while moving the old elements leaks the new one
+<<<
+            } catch (...) {
+                p->~T();
+                std::free(fresh); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
+                throw;
+            }
+===
+            } catch (...) {
+                std::free(fresh); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
+                throw;
+            }
+>>>
+
+# destruction is skipped for every relocatable type, also for one declared relocatable that owns memory
+<<<
+    void destroy_all() noexcept {
+        std::destroy_n(m_data, m_size);
+    }
+===
+    void destroy_all() noexcept {
+        if constexpr (!is_trivially_relocatable_v<T>) {
+            std::destroy_n(m_data, m_size);
+        }
+    }
+>>>
+
+# pop_back forgets the destructor
+<<<
+        --m_size;
+        m_data[m_size].~T();
+===
+        --m_size;
+>>>
+
+# the move leaves the source owning the block: two frees
+<<<
+        : m_data(std::exchange(other.m_data, nullptr))
+        , m_size(std::exchange(other.m_size, 0))
+        , m_capacity(std::exchange(other.m_capacity, 0)) {}
+===
+        : m_data(other.m_data)
+        , m_size(other.m_size)
+        , m_capacity(other.m_capacity) {}
+>>>
+
+# shrink_to_fit of an empty container frees the block and keeps its capacity
+<<<
+            m_data = nullptr;
+            m_capacity = 0;
+            return;
+===
+            m_data = nullptr;
+            return;
+>>>
+
+# a copy assignment that keeps its own elements
+<<<
+        if (this != &other) {
+            auto tmp = realloc_vector(other);
+            swap(tmp);
+        }
+===
+        if (this == &other) {
+            auto tmp = realloc_vector(other);
+            swap(tmp);
+        }
+>>>
+
+# reserve past max_size is passed on, and n * sizeof(T) wraps
+<<<
+            if (n > max_size()) {
+                on_error_length();
+            }
+            reallocate(n);
+===
+            reallocate(n);
+>>>

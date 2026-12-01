@@ -36,6 +36,7 @@ shapes `ankerl::unordered_dense::map` and `set` can be asked to take. The index 
 - [`std::erase_if`, and the version macros](#stderase_if-and-the-version-macros)
 - [Custom Container Types](#custom-container-types)
 - [`segmented_map` and `segmented_set`](#segmented_map-and-segmented_set)
+- [`realloc_map` and `realloc_set`](#realloc_map-and-realloc_set)
 - [Custom Bucket Types](#custom-bucket-types)
   - [`ankerl::unordered_dense::bucket_type::group`](#ankerlunordered_densebucket_typegroup)
   - [`ankerl::unordered_dense::bucket_type::group_big`](#ankerlunordered_densebucket_typegroup_big)
@@ -867,6 +868,58 @@ using map_t = ankerl::unordered_dense::segmented_map<std::string, std::size_t, a
                                                      std::equal_to<std::string>, std::allocator<std::pair<std::string, std::size_t>>,
                                                      ankerl::unordered_dense::bucket_type::group, 256 * 1024>;
 ```
+
+## `realloc_map` and `realloc_set`
+
+`include/ankerl/realloc_vector.h` is an optional header with a value container that grows its
+block with `realloc`, instead of allocating a new block, moving the values over and freeing the old
+one. `realloc_map` and `realloc_set` put it in the container slot:
+
+```cpp
+#include <ankerl/realloc_vector.h>
+
+using map_t = ankerl::unordered_dense::realloc_map<uint64_t, uint64_t>;
+```
+
+It only changes how the values grow, so it is worth something for a map that is built up without
+`reserve()`. With glibc, a block past the mmap threshold grows by `mremap`, which moves the pages
+instead of copying the values into freshly faulted ones, and a smaller block often grows in place.
+Build + destroy time against the same map on `std::vector`, below 1 is faster (Ryzen 9 7950X,
+clang 23, glibc with its default malloc settings, each an average over an octave of sizes):
+
+| entries | 16 byte pair | 72 byte pair |
+|---|---|---|
+| 250000 | 0.98 | **0.42** |
+| 1M | 0.91 | **0.54** |
+| 4M | 0.82 | **0.61** |
+| 16M | 0.85 | **0.65** |
+
+From 4M entries (1M for the 72 byte pairs) that is within a few percent of reserving the values in
+advance; `segmented_map`, which never moves its values, builds 16 byte pairs faster below 4M. Peak
+memory goes down to 0.76-0.83, because the old and the new block do not have to exist at the same
+time. Lookups, erase and iteration do not change: the values are as contiguous as in a
+`std::vector`, and the iterator is a plain pointer.
+
+* **Only a relocatable type is grown with `realloc`.** `ankerl::unordered_dense::is_trivially_relocatable<T>`
+  is true for a trivial move constructor and a trivial destructor. That includes `std::pair` of
+  such types, which `std::is_trivially_copyable` does not, because its assignment operators are
+  user-provided and relocation never assigns. The standard only promises byte copies for trivially
+  copyable types, so for a pair this is formally outside it; boost's flat map and folly's
+  `fbvector` make the same assumption. Specialize the trait for a type of your own that does not
+  point into itself (one holding a `std::unique_ptr`, say); a `std::pair` is relocatable when both
+  its members are, so that also reaches the pair a `realloc_map` stores. Any other type grows the way
+  `std::vector` grows, with `move_if_noexcept`, and `std::string` is one of them.
+* **It has no allocator.** The allocator interface cannot grow a block in place, so the container
+  calls `malloc`, `realloc` and `free` itself. It cannot be combined with `pmr::`, with
+  `huge_page_allocator`, or with a replaced global `operator new`; `allocator_type` is
+  `std::allocator` only so that the index has one.
+* **`values()` and `extract()` return a `realloc_vector`**, not a `std::vector`. It has the parts
+  of `std::vector` the map uses (`data()`, `size()`, `reserve()`, `emplace_back()`, `pop_back()`,
+  `assign()`, iterators, `shrink_to_fit()`), and the same exception guarantees.
+* **Measured with glibc on Linux only.** It is correct with any `malloc`, but jemalloc, mimalloc
+  and Windows implement `realloc` in their own ways, and what it is worth there is not known.
+
+`scripts/ab/realloc_vector.sh` measures it, and the numbers are in `notes/index-design.md`.
 
 ## Custom Bucket Types
 

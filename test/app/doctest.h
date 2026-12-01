@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ankerl/realloc_vector.h>
 #include <ankerl/unordered_dense.h>
 #include <app/counter.h>
 
@@ -78,6 +79,31 @@ class big_set : public ankerl::unordered_dense::detail::table<Key, void, Hash, K
     using base_t::base_t;
 };
 
+// A map and a set whose values live in a realloc_vector (ankerl/realloc_vector.h), in the template
+// shape of deque_map: whatever a test passes in the fifth slot goes to the table as it is.
+template <class Key,
+          class T,
+          class Hash = ankerl::unordered_dense::hash<Key>,
+          class KeyEqual = std::equal_to<Key>,
+          class AllocatorOrContainer = ankerl::unordered_dense::realloc_vector<std::pair<Key, T>>,
+          class Bucket = ankerl::unordered_dense::bucket_type::group>
+class realloc_map
+    : public ankerl::unordered_dense::detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket, false> {
+    using base_t = ankerl::unordered_dense::detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket, false>;
+    using base_t::base_t;
+};
+
+template <class Key,
+          class Hash = ankerl::unordered_dense::hash<Key>,
+          class KeyEqual = std::equal_to<Key>,
+          class AllocatorOrContainer = ankerl::unordered_dense::realloc_vector<Key>,
+          class Bucket = ankerl::unordered_dense::bucket_type::group>
+class realloc_set
+    : public ankerl::unordered_dense::detail::table<Key, void, Hash, KeyEqual, AllocatorOrContainer, Bucket, false> {
+    using base_t = ankerl::unordered_dense::detail::table<Key, void, Hash, KeyEqual, AllocatorOrContainer, Bucket, false>;
+    using base_t::base_t;
+};
+
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage,misc-use-anonymous-namespace)
 #define TEST_CASE_MAP(name, ...)                                            \
     TEST_CASE_TEMPLATE(name,                                                \
@@ -85,7 +111,8 @@ class big_set : public ankerl::unordered_dense::detail::table<Key, void, Hash, K
                        ankerl::unordered_dense::map<__VA_ARGS__>,           \
                        ankerl::unordered_dense::segmented_map<__VA_ARGS__>, \
                        deque_map<__VA_ARGS__>,                              \
-                       big_map<__VA_ARGS__>)
+                       big_map<__VA_ARGS__>,                                \
+                       realloc_map<__VA_ARGS__>)
 
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define TEST_CASE_SET(name, ...)                                            \
@@ -94,19 +121,22 @@ class big_set : public ankerl::unordered_dense::detail::table<Key, void, Hash, K
                        ankerl::unordered_dense::set<__VA_ARGS__>,           \
                        ankerl::unordered_dense::segmented_set<__VA_ARGS__>, \
                        deque_set<__VA_ARGS__>,                              \
-                       big_set<__VA_ARGS__>)
+                       big_set<__VA_ARGS__>,                                \
+                       realloc_set<__VA_ARGS__>)
 
 #define TYPE_TO_STRING_MAP(...)                                          /*NOLINT*/ \
     TYPE_TO_STRING(ankerl::unordered_dense::map<__VA_ARGS__>);           /*NOLINT*/ \
     TYPE_TO_STRING(ankerl::unordered_dense::segmented_map<__VA_ARGS__>); /*NOLINT*/ \
     TYPE_TO_STRING(deque_map<__VA_ARGS__>);                              /*NOLINT*/ \
-    TYPE_TO_STRING(big_map<__VA_ARGS__>)                                 /*NOLINT*/
+    TYPE_TO_STRING(big_map<__VA_ARGS__>);                                /*NOLINT*/ \
+    TYPE_TO_STRING(realloc_map<__VA_ARGS__>)                             /*NOLINT*/
 
 #define TYPE_TO_STRING_SET(...)                                          /*NOLINT*/ \
     TYPE_TO_STRING(ankerl::unordered_dense::set<__VA_ARGS__>);           /*NOLINT*/ \
     TYPE_TO_STRING(ankerl::unordered_dense::segmented_set<__VA_ARGS__>); /*NOLINT*/ \
     TYPE_TO_STRING(deque_set<__VA_ARGS__>);                              /*NOLINT*/ \
-    TYPE_TO_STRING(big_set<__VA_ARGS__>)                                 /*NOLINT*/
+    TYPE_TO_STRING(big_set<__VA_ARGS__>);                                /*NOLINT*/ \
+    TYPE_TO_STRING(realloc_set<__VA_ARGS__>)                             /*NOLINT*/
 
 #if defined(ANKERL_UNORDERED_DENSE_PMR)
 
