@@ -35,6 +35,7 @@
 
 #include <cstddef>     // for size_t, ptrdiff_t, max_align_t
 #include <cstdlib>     // for malloc, realloc, free, abort
+#include <cstring>     // for memcpy
 #include <functional>  // for equal_to
 #include <iterator>    // for distance, iterator_traits
 #include <limits>      // for numeric_limits
@@ -114,9 +115,18 @@ struct is_trivially_relocatable<std::pair<A, B>>
 // incomplete T (struct node { realloc_vector<node> children; };); T has to be complete where the
 // container is used.
 //
-// Exception guarantees are std::vector's: emplace_back and reserve leave the container unchanged
-// when they throw (unless a non-relocatable T's move constructor throws and T cannot be copied),
-// and an argument of emplace_back may refer to an element of the container itself.
+// Exception guarantees are std::vector's:
+// - emplace_back, push_back, reserve, shrink_to_fit and copy assignment leave the container as it
+//   was when they throw: elements, size, capacity and data(). The one exception is a T that is
+//   neither relocatable nor copyable and whose move constructor may throw: its elements have to be
+//   moved, and a throw halfway leaves some of them moved from (size and capacity still unchanged).
+// - assign leaves a valid container that may hold only some of the new elements, or none.
+// - A constructor that throws destroys and frees what it made.
+// - The destructor, clear, pop_back, swap and the move operations do not throw; a T whose
+//   destructor throws terminates, as in std::vector.
+// - An argument of emplace_back may refer to an element of the container itself.
+// A relocatable T is relocated and never moved when the block grows or shrinks, so its move
+// constructor runs only where the caller asks for it (push_back(T&&)) and may throw.
 template <class T>
 class realloc_vector {
 public:
@@ -434,14 +444,26 @@ private:
         auto const new_capacity = grown_capacity();
         if constexpr (is_trivially_relocatable_v<T>) {
             // realloc frees the old block, and an argument may refer into it (v.emplace_back(v[0])),
-            // so the element is made before the block moves. For a relocatable T the move below is
-            // a byte copy.
-            auto tmp = T(std::forward<Args>(args)...);
-            reallocate(new_capacity);
-            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-            auto* p = ::new (static_cast<void*>(m_end)) T(std::move(tmp));
-            ++m_end;
-            return *p;
+            // so the element is made before the block moves, in storage of its own. It is then
+            // relocated into the block by its bytes, as realloc relocates every other element, and
+            // not moved: a declared relocatable T's move constructor may throw, and nothing after
+            // the realloc may, or a throw would leave the capacity changed.
+            // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
+            alignas(T) std::byte storage[sizeof(T)];
+            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; destroyed or relocated below
+            auto* tmp = ::new (static_cast<void*>(storage)) T(std::forward<Args>(args)...);
+#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+            try {
+#endif
+                reallocate(new_capacity);
+#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+            } catch (...) {
+                tmp->~T();
+                throw;
+            }
+#endif
+            std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
+            return *m_end++;
         } else {
             // std::vector's order: the new element first, while the old block and whatever the
             // arguments refer to still exist, then the old elements.

@@ -142,7 +142,69 @@ struct rv_checked {
 
 static_assert(ud::is_trivially_relocatable_v<rv_checked>);
 
+// Neither relocatable nor copyable, with a move that throws on request: the one type for which
+// std::vector, and this container, can only give the basic guarantee.
+struct rv_throwing_move {
+    static inline int live = 0;
+    static inline int moves_until_throw = -1;
+    int value;
+
+    explicit rv_throwing_move(int v)
+        : value(v) {
+        ++live;
+    }
+    rv_throwing_move(rv_throwing_move const&) = delete;
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor,hicpp-noexcept-move,bugprone-exception-escape)
+    rv_throwing_move(rv_throwing_move&& other) noexcept(false)
+        : value(other.value) {
+        if (moves_until_throw >= 0 && moves_until_throw-- == 0) {
+            throw std::runtime_error("move");
+        }
+        ++live;
+    }
+    auto operator=(rv_throwing_move const&) -> rv_throwing_move& = delete;
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor,hicpp-noexcept-move)
+    auto operator=(rv_throwing_move&&) noexcept(false) -> rv_throwing_move& = default;
+    ~rv_throwing_move() {
+        --live;
+    }
+};
+
+static_assert(!ud::is_trivially_relocatable_v<rv_throwing_move>);
+
+// Declared relocatable below, with a move constructor that always throws: the growth must never
+// call it, since nothing after the realloc may throw.
+struct rv_relocatable_throwing_move {
+    static inline int live = 0;
+    int value;
+
+    explicit rv_relocatable_throwing_move(int v)
+        : value(v) {
+        ++live;
+    }
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor,hicpp-noexcept-move,bugprone-exception-escape)
+    rv_relocatable_throwing_move(rv_relocatable_throwing_move&& other) noexcept(false)
+        : value(other.value) {
+        throw std::runtime_error("move");
+    }
+    rv_relocatable_throwing_move(rv_relocatable_throwing_move const&) = delete;
+    auto operator=(rv_relocatable_throwing_move&&) -> rv_relocatable_throwing_move& = delete;
+    auto operator=(rv_relocatable_throwing_move const&) -> rv_relocatable_throwing_move& = delete;
+    ~rv_relocatable_throwing_move() {
+        --live;
+    }
+};
+
 #endif
+
+} // namespace
+
+#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+template <>
+struct ankerl::unordered_dense::is_trivially_relocatable<rv_relocatable_throwing_move> : std::true_type {};
+#endif
+
+namespace {
 
 // One that cannot be reached by a forward iterator, for the append that cannot reserve first.
 auto rv_numbers_stream() -> std::istringstream {
@@ -408,6 +470,135 @@ TEST_CASE("realloc_vector_too_large") {
     auto v = ud::realloc_vector<rv_pair_u64>();
     REQUIRE_THROWS_AS(v.reserve(ud::realloc_vector<rv_pair_u64>::max_size() + 1), std::length_error);
     REQUIRE(v.capacity() == 0);
+}
+
+TEST_CASE("realloc_vector_a_throw_with_room_left_changes_nothing") {
+    auto v = ud::realloc_vector<rv_checked>();
+    v.reserve(4);
+    v.emplace_back(1);
+    auto const* data = v.data();
+    REQUIRE_THROWS_AS(v.emplace_back(-1), std::invalid_argument);
+    REQUIRE(v.size() == 1);
+    REQUIRE(v.capacity() == 4);
+    REQUIRE(v.data() == data);
+
+    REQUIRE(rv_throwing_copy::live == 0);
+    {
+        auto s = ud::realloc_vector<rv_throwing_copy>();
+        s.reserve(4);
+        s.emplace_back(1);
+        auto const extra = rv_throwing_copy(2);
+        rv_throwing_copy::copies_until_throw = 0;
+        REQUIRE_THROWS_AS(s.push_back(extra), std::runtime_error);
+        rv_throwing_copy::copies_until_throw = -1;
+        REQUIRE(s.size() == 1);
+        REQUIRE(s.capacity() == 4);
+        REQUIRE(rv_throwing_copy::live == 2);
+    }
+    REQUIRE(rv_throwing_copy::live == 0);
+}
+
+// The copy constructor delegates, so its destructor runs when a copy throws halfway: no element and
+// no block may leak (ASan), and copy assignment leaves the target as it was.
+TEST_CASE("realloc_vector_a_throwing_copy_while_copying_the_container") {
+    REQUIRE(rv_throwing_copy::live == 0);
+    {
+        auto v = ud::realloc_vector<rv_throwing_copy>();
+        for (int i = 0; i < 8; ++i) {
+            v.emplace_back(i);
+        }
+        auto w = ud::realloc_vector<rv_throwing_copy>();
+        for (int i = 0; i < 3; ++i) {
+            w.emplace_back(100 + i);
+        }
+        auto const* w_data = w.data();
+        for (int fail_at = 0; fail_at < 8; ++fail_at) {
+            rv_throwing_copy::copies_until_throw = fail_at;
+            REQUIRE_THROWS_AS(ud::realloc_vector<rv_throwing_copy>{v}, std::runtime_error);
+            REQUIRE(rv_throwing_copy::live == 11);
+
+            rv_throwing_copy::copies_until_throw = fail_at;
+            REQUIRE_THROWS_AS(w = v, std::runtime_error);
+            REQUIRE(w.size() == 3);
+            REQUIRE(w.data() == w_data);
+            REQUIRE(w[2].value == 102);
+            REQUIRE(rv_throwing_copy::live == 11);
+
+            // assign gives the basic guarantee, as std::vector's: valid, and here empty
+            auto a = w;
+            rv_throwing_copy::copies_until_throw = fail_at;
+            REQUIRE_THROWS_AS(a.assign(v.begin(), v.end()), std::runtime_error);
+            REQUIRE(a.empty());
+            REQUIRE(rv_throwing_copy::live == 11);
+        }
+        rv_throwing_copy::copies_until_throw = -1;
+    }
+    REQUIRE(rv_throwing_copy::live == 0);
+}
+
+TEST_CASE("realloc_vector_a_throwing_copy_in_shrink_to_fit_changes_nothing") {
+    REQUIRE(rv_throwing_copy::live == 0);
+    {
+        auto v = ud::realloc_vector<rv_throwing_copy>();
+        for (int i = 0; i < 9; ++i) {
+            v.emplace_back(i);
+        }
+        REQUIRE(v.capacity() == 16);
+        auto const* data = v.data();
+        rv_throwing_copy::copies_until_throw = 4;
+        REQUIRE_THROWS_AS(v.shrink_to_fit(), std::runtime_error);
+        rv_throwing_copy::copies_until_throw = -1;
+        REQUIRE(v.capacity() == 16);
+        REQUIRE(v.data() == data);
+        REQUIRE(v[8].value == 8);
+        REQUIRE(rv_throwing_copy::live == 9);
+    }
+    REQUIRE(rv_throwing_copy::live == 0);
+}
+
+// The basic guarantee: the moved-from elements stay, size and capacity do not change, nothing leaks.
+TEST_CASE("realloc_vector_a_throwing_move_of_a_move_only_type") {
+    REQUIRE(rv_throwing_move::live == 0);
+    {
+        auto v = ud::realloc_vector<rv_throwing_move>();
+        for (int i = 0; i < 8; ++i) {
+            v.emplace_back(i);
+        }
+        auto const* data = v.data();
+        for (int fail_at = 0; fail_at < 8; ++fail_at) {
+            rv_throwing_move::moves_until_throw = fail_at;
+            REQUIRE_THROWS_AS(v.emplace_back(100), std::runtime_error);
+            REQUIRE(v.size() == 8);
+            REQUIRE(v.capacity() == 8);
+            REQUIRE(v.data() == data);
+            REQUIRE(rv_throwing_move::live == 8);
+        }
+        rv_throwing_move::moves_until_throw = -1;
+        v.emplace_back(8);
+        REQUIRE(v.size() == 9);
+        REQUIRE(rv_throwing_move::live == 9);
+    }
+    REQUIRE(rv_throwing_move::live == 0);
+}
+
+TEST_CASE("realloc_vector_grows_a_declared_type_without_its_move_constructor") {
+    REQUIRE(rv_relocatable_throwing_move::live == 0);
+    {
+        auto v = ud::realloc_vector<rv_relocatable_throwing_move>();
+        for (int i = 0; i < 300; ++i) {
+            v.emplace_back(i); // 9 growths, each would throw if it moved the new element
+        }
+        REQUIRE(v.size() == 300);
+        REQUIRE(rv_relocatable_throwing_move::live == 300);
+        for (int i = 0; i < 300; ++i) {
+            REQUIRE(v[static_cast<std::size_t>(i)].value == i);
+        }
+        v.shrink_to_fit();
+        v.reserve(1000);
+        REQUIRE(v[299].value == 299);
+        REQUIRE(rv_relocatable_throwing_move::live == 300);
+    }
+    REQUIRE(rv_relocatable_throwing_move::live == 0);
 }
 
 #endif
