@@ -28,7 +28,7 @@
 # huge_copy maps memory and never reads the file into it
 <<<
         m_region = map_anonymous(m_region_size);
-        read_into(d.fd);
+        read_into(d.fd());
 ===
         m_region = map_anonymous(m_region_size);
 >>>
