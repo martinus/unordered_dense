@@ -83,7 +83,7 @@ CI legs to reproduce locally before pushing header or test changes, each caught 
 - MSVC (`/W4 /WX`, no local compiler): no `std::getenv` in tests, C4996 (#359 went red on four legs); use `fuzz::detail::env()`. A test's `if` on a constant: `if constexpr`.
 - **Unity leg whenever a test file is added or removed**: `ninja -C builddir/unity16 && ./builddir/unity16/test/udm-test` (`--unity=on --unity-size=16`). A new file shifts every later file's chunk and can collide anonymous-namespace names.
 - ASan+UBSan (`builddir/san_address`) for anything touching memory or the index.
-- Any leg: `meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++<matrix cpp_std, default 17> <matrix setup_args> && meson test -C builddir --print-errorlogs <matrix test_args>`.
+- Any leg: `meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++<matrix cpp_std, default 17> [-Dboost=enabled if the leg installs libboost-dev] <matrix setup_args> && meson test -C builddir --print-errorlogs <matrix test_args>`.
 - Offline: put sources in `subprojects/doctest-2.5.3/` and `subprojects/fmt-12.0.0/` with a minimal `meson.build` calling `meson.override_dependency()`.
 
 ## The index, in one paragraph

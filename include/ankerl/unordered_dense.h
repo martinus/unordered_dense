@@ -67,11 +67,9 @@
 #ifdef _MSC_VER
 #    define ANKERL_UNORDERED_DENSE_NOINLINE __declspec(noinline)
 #    define ANKERL_UNORDERED_DENSE_FORCEINLINE __forceinline
-#    define ANKERL_UNORDERED_DENSE_FLATTEN
 #else
 #    define ANKERL_UNORDERED_DENSE_NOINLINE __attribute__((noinline))
 #    define ANKERL_UNORDERED_DENSE_FORCEINLINE inline __attribute__((always_inline))
-#    define ANKERL_UNORDERED_DENSE_FLATTEN __attribute__((flatten))
 #endif
 
 // Data prefetch hint, a no-op where there is nothing to spell it with. MSVC has no
@@ -1231,8 +1229,9 @@ private:
         }
     };
 
-    // slow path: need to allocate a new segment every once in a while
-    void increase_capacity() {
+    // Slow path, once per segment, so out of line: the allocator's allocation path stays out of every
+    // insert site (#395).
+    ANKERL_UNORDERED_DENSE_NOINLINE void increase_capacity() {
         auto ba = Allocator(m_blocks.get_allocator());
 
         // Room for the pointer first. push_back is the other thing here that can throw -- it
@@ -3312,11 +3311,15 @@ private:
         return it_isinserted;
     }
 
-    // The value container's emplace_back, inlined whatever the caller's inlining budget: gcc runs
-    // out of it in a large insert loop and calls emplace_back out of line, and a map that is a local
-    // of the caller is then written to the stack and read back around every call (#321).
+    // The value container's emplace_back. The always_inline wrapper is not neutral: calling
+    // emplace_back directly from place_element_at makes clang call it out of line for a
+    // map<std::string, std::vector<std::string>>, which it inlines through this.
+    //
+    // Not `flatten` (5.2.0 to 5.3.3): it inlined the value's constructor, the container's growth
+    // and the allocator too, up to a minute of gcc per try_emplace, for a few percent of gcc's
+    // instructions in one benchmark binary (#395, notes "`flatten` on `append_value` removed").
     template <typename... Args>
-    ANKERL_UNORDERED_DENSE_FORCEINLINE ANKERL_UNORDERED_DENSE_FLATTEN void append_value(Args&&... args) {
+    ANKERL_UNORDERED_DENSE_FORCEINLINE void append_value(Args&&... args) {
         m_values.emplace_back(std::forward<Args>(args)...);
     }
 

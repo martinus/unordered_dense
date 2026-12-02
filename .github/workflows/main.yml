@@ -364,7 +364,9 @@ jobs:
       # the linux jobs used to apt-install libfmt-dev, while everything else fell back to the
       # wrap, so three legs were testing against three different libraries. fmt is only test
       # scaffolding, so pinning it to the wrap costs no coverage.
-      - run: meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++${{ matrix.cpp_std || '17' }} ${{ matrix.setup_args }}
+      # -Dboost=enabled where libboost-dev is installed: a leg that stops finding it fails instead of
+      # skipping the boost test (#395).
+      - run: meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++${{ matrix.cpp_std || '17' }} ${{ contains(matrix.apt, 'libboost-dev') && '-Dboost=enabled' || '' }} ${{ matrix.setup_args }}
         env:
           CXX: ${{ matrix.ccache_variant || 'ccache' }} ${{ matrix.cxx }}
       - run: meson test -C builddir --print-errorlogs ${{ matrix.test_args }}

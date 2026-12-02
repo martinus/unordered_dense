@@ -11,7 +11,7 @@ A shape is four switches, each fixed for every compiler:
   flat  flatten on append_value, the value container's emplace_back: on (F) or off (n)
 
 The switches are applied by rewriting the attribute in front of those three functions and the
-ANKERL_UNORDERED_DENSE_FLATTEN define, so this works on any header that still has them.
+ANKERL_UNORDERED_DENSE_FLATTEN define. On a header without that define (since #395) flat is n only.
 """
 import itertools
 import os
@@ -30,14 +30,17 @@ def set_attr(s, fn, attr):
     return s
 
 
+FLATTEN = re.compile(r"(#    define ANKERL_UNORDERED_DENSE_FLATTEN) __attribute__\(\(flatten\)\)")
+flats = "Fn" if FLATTEN.search(base) else "n"
+
 names = []
-for hit, miss, far, flat in itertools.product("ic", "ic", "ic", "Fn"):
+for hit, miss, far, flat in itertools.product("ic", "ic", "ic", flats):
     s = base
     for fn, v in (("do_find_or_place", hit), ("find_or_place_miss", miss), ("find_or_place_far", far)):
         s = set_attr(s, fn, "NOINLINE" if v == "c" else "FORCEINLINE")
     if flat == "n":
-        s, n = re.subn(r"(#    define ANKERL_UNORDERED_DENSE_FLATTEN) __attribute__\(\(flatten\)\)", r"\1", s)
-        assert n == 1, "flatten"
+        s, n = FLATTEN.subn(r"\1", s)
+        assert n == (flats == "Fn"), "flatten"
     name = f"h{hit}_m{miss}_f{far}_{flat}"
     d = os.path.join(out, "shapes", name, "ankerl")
     os.makedirs(d, exist_ok=True)

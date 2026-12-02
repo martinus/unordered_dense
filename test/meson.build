@@ -182,11 +182,23 @@ endif
 
 # use e.g.
 # CXX='ccache clang++' BOOST_ROOT=/home/martinus/dev/boost_1_81_0/ meson setup --buildtype release -Dcpp_std=c++17 build
+#
+# A header check, because a headers-only boost such as libboost-dev, the one the CI installs, is not
+# found by dependency('boost') alone: that wants some compiled boost library too. opt_boost still
+# contributes BOOST_ROOT's include directory to the check and to udm-test.
 opt_boost = dependency('boost', required: false)
+has_boost = compiler.has_header(
+    'boost/interprocess/managed_shared_memory.hpp',
+    dependencies: opt_boost,
+    required: get_option('boost'),
+)
 link_args = []
-if opt_boost.found()
+if has_boost
     add_global_arguments('-DANKERL_UNORDERED_DENSE_HAS_BOOST=1', language: 'cpp')
-    link_args += ['-lrt']
+    # shm_open, for boost interprocess, is in librt on older glibc; macOS and MinGW have no librt.
+    if compiler.find_library('rt', required: false).found()
+        link_args += ['-lrt']
+    endif
 else
     add_global_arguments('-DANKERL_UNORDERED_DENSE_HAS_BOOST=0', language: 'cpp')
 endif
@@ -238,6 +250,7 @@ test_exe = executable(
     link_args: link_args,
     dependencies: [
         dependency('threads'), # add dependency for threads (-lpthread, see https://mesonbuild.com/howtox.html),
+        opt_boost, # its include directory, when found through BOOST_ROOT; a not-found dependency adds nothing
 
         # see what's in the [provide] sections for the dependency names
         # As a system include, so that -Werror applies to this project's code and not to

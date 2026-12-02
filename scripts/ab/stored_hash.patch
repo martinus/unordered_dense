@@ -67,7 +67,7 @@ index fbad56c..7dbd099 100644
      // `at` is the slot that points at the value; mh is the value's mixed hash, which the counters
 @@ -3217,6 +3239,9 @@ private:
      template <typename... Args>
-     ANKERL_UNORDERED_DENSE_FORCEINLINE ANKERL_UNORDERED_DENSE_FLATTEN void append_value(Args&&... args) {
+     ANKERL_UNORDERED_DENSE_FORCEINLINE void append_value(Args&&... args) {
          m_values.emplace_back(std::forward<Args>(args)...);
 +#if ANKERL_UNORDERED_DENSE_STORED_HASH
 +        m_hashes.push_back(m_last_mh);
