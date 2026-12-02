@@ -21,7 +21,6 @@ under the grep phrase given.
 | "Merge when green" | Workflow below: watch CI, merge when every leg passes, otherwise report |
 | "File 1 2 and 3" | one issue per numbered point in the last reply |
 | "Comment that" | post the last reasoning as an issue comment; never comment on an issue unasked |
-| "Is it still running?" | check the background job and show its partial output |
 | "Would it make sense to ...?" | the measured answer (`benchmarking` skill) and a recommendation, not a plan |
 
 ## Files
@@ -37,7 +36,7 @@ under the grep phrase given.
 | mutation testing | `scripts/mutate/mutate.py`, bug files in `scripts/mutate/bugs/`; rules in the `mutation-fuzzing` skill |
 | fuzz corpora | `data/fuzz/<target>/`, replayed by the `fuzz` suite on every run; rules in the `mutation-fuzzing` skill |
 | linters | `scripts/lint/all.py` |
-| CI | `.github/workflows/main.yml` (34 legs), `bench.yml` (nine runners, push to `bench`) |
+| CI | `.github/workflows/main.yml`, `bench.yml` (nine runners, push to `bench`) |
 
 ## Workflow
 
@@ -46,8 +45,13 @@ under the grep phrase given.
 - **Merge only when told.** "Merge when green": start `.claude/skills/issues/watch_ci.sh N` with
   `run_in_background` (it waits for the runs on the PR's current head; a loop over `gh pr checks`
   exits at once after a push, before any check exists), then merge only if every leg of
-  `gh pr checks N` reads `pass` (34 legs since December 2026: MinGW 32 bit dropped, gcc 7 and clang 5 added); otherwise report. Read the tabular view:
-  the JSON `conclusion` is `""` while pending, not null.
+  `gh pr checks N` reads `pass` (34 legs since 2026-12-02); otherwise report. Read the tabular view:
+  the JSON `conclusion` is `""` while pending, not null. A leg cancelled with "not acquired by
+  Runner" (macOS arm64 capacity, #394) never ran: re-run that leg, it is not a failure.
+- **A contributor's PR** (fork): its CI waits for the owner's approval (`watch_ci.sh` exits 2,
+  "approval needed"); say so, never approve it yourself. Rebase it when `maintainerCanModify`:
+  `git push --force-with-lease=<branch>:<their head sha> https://github.com/<user>/unordered_dense.git
+  HEAD:<branch>` (#394, branch `main`).
 - **Stacked PR** (edits lines an open PR adds): branch from that branch, `--base <that-branch>`; after
   the first rebase-merges, `git rebase --onto origin/main <first> <second>`, force-push with lease,
   wait for the re-run. #269→#270.
@@ -69,9 +73,9 @@ CXX="ccache clang++" meson setup --buildtype release builddir/clang_release   # 
 CXX="ccache g++"     meson setup --buildtype release builddir/gcc_release     # the compiler that does not fold
 ninja -C builddir/clang_release && ./builddir/clang_release/test/udm-test   # every header change; ~920 cases, read the `test cases: N | N passed` line
 ./builddir/clang_release/test/udm-test -tc='huge_page*'                     # filter by test case glob
-python3 scripts/lint/all.py            # its clang-tidy is 22 here and flags existing code: expected; the other five must pass
+python3 scripts/lint/all.py            # its clang-tidy is 22 here and flags existing code: expected; the other five must pass, and a ⚠️ SKIPPED clang-format checked nothing
 UNORDERED_DENSE_CLANG_TIDY=clang-tidy-18 scripts/lint/lint-clang-tidy.py 2>&1 | grep 'unordered_dense.h.*error:'   # CI's version: must print nothing (it fails parsing gcc 16's libstdc++ but still checks the header)
-clang-format -i <file>                 # version 21 pinned; the format linter's verdict is its exit code
+clang-format -i <file>                 # version 21 pinned (pip install clang-format==21.1.8); the format linter's verdict is its exit code
 ```
 
 Warnings are errors (`-Wconversion -Wold-style-cast -pedantic-errors`, MSVC `/W4`). Existing build
