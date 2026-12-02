@@ -885,7 +885,9 @@ It only changes how the values grow, so it is worth something for a map that is 
 `reserve()`. With glibc, a block past the mmap threshold grows by `mremap`, which moves the pages
 instead of copying the values into freshly faulted ones, and a smaller block often grows in place.
 Build + destroy time against the same map on `std::vector`, below 1 is faster (Ryzen 9 7950X,
-clang 23, glibc with its default malloc settings, each an average over an octave of sizes):
+clang 23, glibc with its default malloc settings, each an average over an octave of sizes; taken
+on the container's first version, and its page faults and instructions re-counted on this one
+match):
 
 | entries | 16 byte pair | 72 byte pair |
 |---|---|---|
@@ -906,14 +908,29 @@ within 0.998-1.001 of the instructions under clang and gcc.
   such types, which `std::is_trivially_copyable` does not, because its assignment operators are
   user-provided and relocation never assigns. The standard only promises byte copies for trivially
   copyable types, so for a pair this is formally outside it; boost's flat map and folly's
-  `fbvector` make the same assumption. Specialize the trait for a type of your own that does not
-  point into itself (one holding a `std::unique_ptr`, say); a `std::pair` is relocatable when both
-  its members are, so that also reaches the pair a `realloc_map` stores. Any other type grows the way
-  `std::vector` grows, with `move_if_noexcept`, and `std::string` is one of them.
+  `fbvector` make the same assumption. Any other type grows the way `std::vector` grows, with
+  `move_if_noexcept`, and `std::string` is one of them. A `realloc_vector` is relocatable itself.
+* **Specialize the trait for a type of your own** that does not point into itself and whose move
+  plus destructor amount to a byte copy, one holding a `std::unique_ptr` say. A `std::pair` is
+  relocatable when both its members are, so that also reaches the pair a `realloc_map` stores:
+
+  ```cpp
+  struct handle {
+      std::unique_ptr<int> p;
+  };
+
+  template <>
+  struct ankerl::unordered_dense::is_trivially_relocatable<handle> : std::true_type {};
+
+  auto map = ankerl::unordered_dense::realloc_map<uint64_t, handle>(); // grows by realloc
+  ```
+
+  Declaring it for a type that points into itself is undefined behaviour that shows up: libstdc++'s
+  `std::string` with a short string is one.
 * **It has no allocator.** The allocator interface cannot grow a block in place, so the container
-  calls `malloc`, `realloc` and `free` itself. It cannot be combined with `pmr::`, with
-  `huge_page_allocator`, or with a replaced global `operator new`; `allocator_type` is
-  `std::allocator` only so that the index has one. For huge pages, ask glibc's `malloc` instead:
+  calls `malloc`, `realloc` and `free` itself, and the values cannot be put on `pmr::`, on
+  `huge_page_allocator`, or on a replaced global `operator new`. The index is not the values: it
+  still allocates through `std::allocator`, which is why `allocator_type` is that. For huge pages, ask glibc's `malloc` instead:
   `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` took a build of 4M 16 byte pairs from 390000 page faults
   to 25000 (the time was not measured).
 * **`values()` and `extract()` return a `realloc_vector`**, not a `std::vector`. It has the parts

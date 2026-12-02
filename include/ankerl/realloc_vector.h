@@ -87,6 +87,113 @@ template <class A, class B>
 struct is_trivially_relocatable<std::pair<A, B>>
     : std::bool_constant<is_trivially_relocatable_v<A> && is_trivially_relocatable_v<B>> {};
 
+namespace detail {
+
+// realloc_vector's iterator, a pointer in a class as std::vector's is. A raw pointer converts to
+// bool and to void const*, so for a map whose key can be made from one, try_emplace(hint, key, value)
+// also matched try_emplace(key, args...) and did not compile.
+template <class U>
+class realloc_vector_iterator {
+    U* m_ptr = nullptr;
+
+    template <class>
+    friend class realloc_vector_iterator;
+
+public:
+    using iterator_category = std::random_access_iterator_tag;
+#if defined(__cpp_lib_ranges)
+    using iterator_concept = std::contiguous_iterator_tag;
+#endif
+    using value_type = std::remove_const_t<U>;
+    using difference_type = std::ptrdiff_t;
+    using pointer = U*;
+    using reference = U&;
+
+    realloc_vector_iterator() noexcept = default;
+
+    explicit realloc_vector_iterator(U* ptr) noexcept
+        : m_ptr(ptr) {}
+
+    // iterator to const_iterator, and not the other way
+    template <class V, std::enable_if_t<std::is_same_v<V const, U> && !std::is_same_v<V, U>, bool> = true>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    realloc_vector_iterator(realloc_vector_iterator<V> const& other) noexcept
+        : m_ptr(other.m_ptr) {}
+
+    [[nodiscard]] auto operator*() const noexcept -> U& {
+        return *m_ptr;
+    }
+    [[nodiscard]] auto operator->() const noexcept -> U* {
+        return m_ptr;
+    }
+    [[nodiscard]] auto operator[](difference_type n) const noexcept -> U& {
+        return m_ptr[n];
+    }
+
+    auto operator++() noexcept -> realloc_vector_iterator& {
+        ++m_ptr;
+        return *this;
+    }
+    auto operator++(int) noexcept -> realloc_vector_iterator {
+        auto tmp = *this;
+        ++m_ptr;
+        return tmp;
+    }
+    auto operator--() noexcept -> realloc_vector_iterator& {
+        --m_ptr;
+        return *this;
+    }
+    auto operator--(int) noexcept -> realloc_vector_iterator {
+        auto tmp = *this;
+        --m_ptr;
+        return tmp;
+    }
+    auto operator+=(difference_type n) noexcept -> realloc_vector_iterator& {
+        m_ptr += n;
+        return *this;
+    }
+    auto operator-=(difference_type n) noexcept -> realloc_vector_iterator& {
+        m_ptr -= n;
+        return *this;
+    }
+
+    // Hidden friends: an iterator compared with a const_iterator converts to the latter, whose
+    // friends are the only ones that take both.
+    [[nodiscard]] friend auto operator+(realloc_vector_iterator it, difference_type n) noexcept -> realloc_vector_iterator {
+        return it += n;
+    }
+    [[nodiscard]] friend auto operator+(difference_type n, realloc_vector_iterator it) noexcept -> realloc_vector_iterator {
+        return it += n;
+    }
+    [[nodiscard]] friend auto operator-(realloc_vector_iterator it, difference_type n) noexcept -> realloc_vector_iterator {
+        return it -= n;
+    }
+    [[nodiscard]] friend auto operator-(realloc_vector_iterator const& a, realloc_vector_iterator const& b) noexcept
+        -> difference_type {
+        return a.m_ptr - b.m_ptr;
+    }
+    [[nodiscard]] friend auto operator==(realloc_vector_iterator const& a, realloc_vector_iterator const& b) noexcept -> bool {
+        return a.m_ptr == b.m_ptr;
+    }
+    [[nodiscard]] friend auto operator!=(realloc_vector_iterator const& a, realloc_vector_iterator const& b) noexcept -> bool {
+        return a.m_ptr != b.m_ptr;
+    }
+    [[nodiscard]] friend auto operator<(realloc_vector_iterator const& a, realloc_vector_iterator const& b) noexcept -> bool {
+        return a.m_ptr < b.m_ptr;
+    }
+    [[nodiscard]] friend auto operator>(realloc_vector_iterator const& a, realloc_vector_iterator const& b) noexcept -> bool {
+        return a.m_ptr > b.m_ptr;
+    }
+    [[nodiscard]] friend auto operator<=(realloc_vector_iterator const& a, realloc_vector_iterator const& b) noexcept -> bool {
+        return a.m_ptr <= b.m_ptr;
+    }
+    [[nodiscard]] friend auto operator>=(realloc_vector_iterator const& a, realloc_vector_iterator const& b) noexcept -> bool {
+        return a.m_ptr >= b.m_ptr;
+    }
+};
+
+} // namespace detail
+
 // A value container for the map that grows its block with realloc instead of allocate, move, free.
 // Pass it as the AllocatorOrContainer parameter, or use realloc_map / realloc_set below:
 //
@@ -98,7 +205,8 @@ struct is_trivially_relocatable<std::pair<A, B>>
 // ones, and a smaller block is often grown in place. A map build + destroy measured against the
 // same map on std::vector, Ryzen 9 7950X, clang 23, glibc's default malloc settings, time ratio
 // (below 1 is faster): 16 byte pairs 0.98 at 250000 entries, 0.91 at 1M, 0.82 at 4M, 0.85 at 16M;
-// 72 byte pairs 0.42, 0.54, 0.61, 0.65. Peak memory 0.76-0.83, because the old and the new block do
+// 72 byte pairs 0.42, 0.54, 0.61, 0.65; taken on this container's first version, and the growth's
+// page faults and instructions re-counted on this one match. Peak memory 0.76-0.83, because the old and the new block do
 // not have to exist at the same time. From 4M entries (1M for the 72 byte pairs) that is within a
 // few percent of reserving the values in advance (notes/index-design.md, "A value container that
 // grows with realloc"). Lookups and iteration run std::vector's code: the score's find and
@@ -106,9 +214,9 @@ struct is_trivially_relocatable<std::pair<A, B>>
 // (notes/index-design.md, "realloc_vector's growth is at the reserved ceiling").
 //
 // What it does not do. It allocates with malloc and never with an allocator, because the allocator
-// interface has no way to grow a block in place -- so it cannot be combined with pmr, with
-// huge_page_allocator, or with a replaced global operator new, and allocator_type is std::allocator
-// only so that the index has an allocator to take. For huge pages, ask glibc's malloc instead:
+// interface has no way to grow a block in place -- so the values cannot be put on pmr, on
+// huge_page_allocator, or on a replaced global operator new. allocator_type is std::allocator only
+// so that the index has an allocator to take, and the index allocates through it. For huge pages, ask glibc's malloc instead:
 // GLIBC_TUNABLES=glibc.malloc.hugetlb=1 took a build of 4M 16 byte pairs from 390000 page faults
 // to 25000. A T that is not relocatable gets the std::vector behaviour: a new block, the elements
 // moved over with move_if_noexcept, the old block freed. A T aligned beyond max_align_t is
@@ -139,8 +247,8 @@ public:
     using const_reference = T const&;
     using pointer = T*;
     using const_pointer = T const*;
-    using iterator = T*;
-    using const_iterator = T const*;
+    using iterator = detail::realloc_vector_iterator<T>;
+    using const_iterator = detail::realloc_vector_iterator<T const>;
 
     realloc_vector() noexcept = default;
 
@@ -149,7 +257,7 @@ public:
     // Delegating, so that the destructor runs if a copy throws halfway.
     realloc_vector(realloc_vector const& other)
         : realloc_vector() {
-        append(other.begin(), other.end());
+        append(other.m_data, other.m_end);
     }
 
     realloc_vector(realloc_vector const& other, allocator_type const& /*alloc*/)
@@ -170,6 +278,8 @@ public:
         append(first, last);
     }
 
+    // Copy and swap, so a throw leaves the target as it was. It always allocates, also where the
+    // target's block has room that std::vector would reuse; that is the price of the guarantee.
     auto operator=(realloc_vector const& other) -> realloc_vector& {
         if (this != &other) {
             auto tmp = realloc_vector(other);
@@ -227,23 +337,23 @@ public:
         return static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(T);
     }
 
-    [[nodiscard]] auto begin() noexcept -> T* {
-        return m_data;
+    [[nodiscard]] auto begin() noexcept -> iterator {
+        return iterator(m_data);
     }
-    [[nodiscard]] auto begin() const noexcept -> T const* {
-        return m_data;
+    [[nodiscard]] auto begin() const noexcept -> const_iterator {
+        return const_iterator(m_data);
     }
-    [[nodiscard]] auto cbegin() const noexcept -> T const* {
-        return m_data;
+    [[nodiscard]] auto cbegin() const noexcept -> const_iterator {
+        return const_iterator(m_data);
     }
-    [[nodiscard]] auto end() noexcept -> T* {
-        return m_end;
+    [[nodiscard]] auto end() noexcept -> iterator {
+        return iterator(m_end);
     }
-    [[nodiscard]] auto end() const noexcept -> T const* {
-        return m_end;
+    [[nodiscard]] auto end() const noexcept -> const_iterator {
+        return const_iterator(m_end);
     }
-    [[nodiscard]] auto cend() const noexcept -> T const* {
-        return m_end;
+    [[nodiscard]] auto cend() const noexcept -> const_iterator {
+        return const_iterator(m_end);
     }
 
     [[nodiscard]] auto operator[](std::size_t i) noexcept -> T& {
@@ -365,7 +475,9 @@ private:
     // Takes over a block the elements were moved into, for a T that is not relocatable.
     void adopt(T* fresh, std::size_t new_capacity) noexcept {
         auto const n = size();
-        destroy_all();
+        if constexpr (!move_destroys()) {
+            destroy_all();
+        }
         std::free(m_data); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
         m_data = fresh;
         m_end = fresh + n;
@@ -389,23 +501,38 @@ private:
         return c * 2;
     }
 
+    // Whether moving an element also destroys the old one, in one pass over both blocks as
+    // libstdc++'s vector does. Only for a move that cannot throw: otherwise a throw halfway has to
+    // find the old elements intact, so they are destroyed afterwards, by adopt. A function and not a
+    // constant, which would need T complete where the class is named.
+    [[nodiscard]] static constexpr auto move_destroys() noexcept -> bool {
+        return std::is_nothrow_move_constructible_v<T>;
+    }
+
     // Moves the n elements at old into fresh, copying instead where a move could throw and a copy
     // exists, as std::vector does. On a throw, what was made in fresh is destroyed and the caller
-    // still owns both blocks.
+    // still owns both blocks, the old one with its elements as they were.
     static void move_elements(T* old, std::size_t n, T* fresh) {
-        std::size_t i = 0;
-#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
-        try {
-#endif
-            for (; i < n; ++i) {
-                ::new (static_cast<void*>(fresh + i)) T(std::move_if_noexcept(old[i]));
+        if constexpr (move_destroys()) {
+            for (std::size_t i = 0; i < n; ++i) {
+                ::new (static_cast<void*>(fresh + i)) T(std::move(old[i]));
+                old[i].~T();
             }
+        } else {
+            std::size_t i = 0;
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
-        } catch (...) {
-            std::destroy_n(fresh, i);
-            throw;
-        }
+            try {
 #endif
+                for (; i < n; ++i) {
+                    ::new (static_cast<void*>(fresh + i)) T(std::move_if_noexcept(old[i]));
+                }
+#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+            } catch (...) {
+                std::destroy_n(fresh, i);
+                throw;
+            }
+#endif
+        }
     }
 
     // new_capacity >= size() and > 0. A failed realloc leaves the old block as it was; for a T that
@@ -438,33 +565,73 @@ private:
         }
     }
 
+    static constexpr std::size_t max_stack_element_bytes = 256;
+
+    // malloc'd room for one T, freed on every way out of the scope that holds it.
+    class heap_element {
+        void* m_ptr;
+
+    public:
+        heap_element()
+            // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
+            : m_ptr(std::malloc(sizeof(T))) {
+            if (m_ptr == nullptr) {
+                on_error_out_of_memory();
+            }
+        }
+        heap_element(heap_element const&) = delete;
+        heap_element(heap_element&&) = delete;
+        auto operator=(heap_element const&) -> heap_element& = delete;
+        auto operator=(heap_element&&) -> heap_element& = delete;
+        ~heap_element() {
+            std::free(m_ptr); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
+        }
+        [[nodiscard]] auto get() const noexcept -> void* {
+            return m_ptr;
+        }
+    };
+
+    // realloc frees the old block, and an argument may refer into it (v.emplace_back(v[0])), so the
+    // element is made in storage first. It is then relocated into the block by its bytes, as realloc
+    // relocates every other element, and not moved: a declared relocatable T's move constructor may
+    // throw, and nothing after the realloc may, or a throw would leave the capacity changed.
+    template <class... Args>
+    auto grow_relocating(std::size_t new_capacity, void* storage, Args&&... args) -> T& {
+        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; destroyed or relocated below
+        auto* tmp = ::new (storage) T(std::forward<Args>(args)...);
+#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+        try {
+#endif
+            reallocate(new_capacity);
+#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+        } catch (...) {
+            tmp->~T();
+            throw;
+        }
+#endif
+        std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
+        return *m_end++;
+    }
+
     // Out of line: it runs once per doubling, and keeping it out keeps emplace_back small enough
     // to inline into the map's insert.
     template <class... Args>
     ANKERL_UNORDERED_DENSE_NOINLINE auto emplace_back_grow(Args&&... args) -> T& {
         auto const new_capacity = grown_capacity();
         if constexpr (is_trivially_relocatable_v<T>) {
-            // realloc frees the old block, and an argument may refer into it (v.emplace_back(v[0])),
-            // so the element is made before the block moves, in storage of its own. It is then
-            // relocated into the block by its bytes, as realloc relocates every other element, and
-            // not moved: a declared relocatable T's move constructor may throw, and nothing after
-            // the realloc may, or a throw would leave the capacity changed.
-            // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
-            alignas(T) std::byte storage[sizeof(T)];
-            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; destroyed or relocated below
-            auto* tmp = ::new (static_cast<void*>(storage)) T(std::forward<Args>(args)...);
-#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
-            try {
-#endif
-                reallocate(new_capacity);
-#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
-            } catch (...) {
-                tmp->~T();
-                throw;
+            // The new element needs storage of its own while the block moves (see
+            // grow_relocating). On the stack only while it is small: std::vector builds it in the
+            // new block, so a large T would otherwise overflow a stack that std::vector gets by on
+            // (a thread's, a coroutine's). Above that, one malloc per growth, beside a realloc that
+            // remaps or copies the whole block.
+            if constexpr (sizeof(T) <= max_stack_element_bytes) {
+                // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
+                alignas(T) std::byte storage[sizeof(T)];
+                return grow_relocating(new_capacity, storage, std::forward<Args>(args)...);
+            } else {
+                auto const storage = heap_element();
+                return grow_relocating(new_capacity, storage.get(), std::forward<Args>(args)...);
             }
-#endif
-            std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
-            return *m_end++;
         } else {
             // std::vector's order: the new element first, while the old block and whatever the
             // arguments refer to still exist, then the old elements.
@@ -515,6 +682,11 @@ private:
         }
     }
 };
+
+// The container itself is three pointers into its block and nothing points at it, so a
+// realloc_vector of realloc_vectors (or a map whose values hold one) grows by realloc too.
+template <class U>
+struct is_trivially_relocatable<realloc_vector<U>> : std::true_type {};
 
 // A map and a set whose values are in a realloc_vector, so that opting in is one name rather than
 // five template arguments. There is no segmented twin -- a segmented map never moves its values --

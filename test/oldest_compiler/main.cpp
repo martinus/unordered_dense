@@ -1,3 +1,4 @@
+#include <ankerl/realloc_vector.h>
 #include <ankerl/unordered_dense.h>
 
 #include <cstdio>
@@ -23,6 +24,12 @@ template class ud::detail::table<std::string,
                                  false>;
 template class ud::detail::
     table<int, void, ud::hash<int>, std::equal_to<int>, std::allocator<int>, ud::bucket_type::group, true>;
+// realloc_vector.h, an opt-in header: its container for a relocatable pair and for a string, which
+// take the two growth paths, and a map on it
+template class ud::realloc_vector<std::pair<int, int>>;
+template class ud::realloc_vector<std::string>;
+template class ud::detail::
+    table<int, int, ud::hash<int>, std::equal_to<int>, ud::realloc_vector<std::pair<int, int>>, ud::bucket_type::group, false>;
 
 auto main() -> int {
     // keys past 192 bytes take the long path of hash_bytes
@@ -46,8 +53,18 @@ auto main() -> int {
     }
     auto const view = ud::map_view<int, int>({ints.values().data(), ints.size()}, ints.index(), ud::trust::checked);
 
+    auto reallocs = ud::realloc_map<int, int>();
+    for (int i = 0; i < 1000; ++i) {
+        reallocs[i] = i;
+    }
+    auto strings = ud::realloc_vector<std::string>();
+    for (int i = 0; i < 100; ++i) {
+        strings.emplace_back(std::to_string(i));
+    }
+
     if (map.size() != 5000 || !map.contains("1" + std::string(200, 'x')) || set.size() != 3 || segmented.size() != 1000 ||
-        view.size() != 1000 || view.at(500) != 1000) {
+        view.size() != 1000 || view.at(500) != 1000 || reallocs.size() != 1000 || reallocs.at(999) != 999 ||
+        strings.size() != 100 || strings[99] != "99") {
         std::puts("unexpected result");
         return 1;
     }

@@ -3,6 +3,8 @@
 
 #include <app/doctest.h>
 
+#include <algorithm> // for max
+#include <array>
 #include <cstddef> // for size_t
 #include <cstdint> // for uint64_t
 #include <iterator>
@@ -13,6 +15,11 @@
 #include <type_traits>
 #include <utility> // for pair, move
 #include <vector>
+
+#if defined(__linux__)
+#    include <climits> // for PTHREAD_STACK_MIN
+#    include <pthread.h>
+#endif
 
 // The container on its own: which types it relocates, both growth paths, the guarantees it shares
 // with std::vector, and the map on top of it through the public aliases. Every TEST_CASE_MAP and
@@ -39,6 +46,8 @@ static_assert(!ud::is_trivially_relocatable_v<std::string>);
 static_assert(!ud::is_trivially_relocatable_v<std::pair<std::string, int>>);
 static_assert(!ud::is_trivially_relocatable_v<std::unique_ptr<int>>);
 static_assert(!ud::is_trivially_relocatable_v<counter::obj>);
+static_assert(ud::is_trivially_relocatable_v<ud::realloc_vector<std::string>>);
+static_assert(ud::is_trivially_relocatable_v<std::pair<int, ud::realloc_vector<int>>>);
 
 static_assert(std::is_nothrow_move_constructible_v<ud::realloc_vector<std::string>>);
 static_assert(std::is_nothrow_move_assignable_v<ud::realloc_vector<std::string>>);
@@ -48,7 +57,20 @@ using rv_map_t = ud::realloc_map<std::uint64_t, std::uint64_t>;
 using rv_set_t = ud::realloc_set<std::uint64_t>;
 static_assert(std::is_same_v<rv_map_t::value_container_type, ud::realloc_vector<rv_pair_u64>>);
 static_assert(std::is_same_v<rv_set_t::value_container_type, ud::realloc_vector<std::uint64_t>>);
-static_assert(std::is_same_v<rv_map_t::iterator, rv_pair_u64*>);
+static_assert(std::is_same_v<rv_map_t::iterator, ud::realloc_vector<rv_pair_u64>::iterator>);
+// A class, as std::vector's iterator is, and not a pointer: a pointer converts to bool and to
+// void const*, which made try_emplace(hint, key, value) ambiguous for such keys (see
+// realloc_map_try_emplace_with_a_hint_and_a_pointer_key).
+static_assert(std::is_class_v<rv_map_t::iterator>);
+static_assert(std::is_same_v<std::iterator_traits<rv_map_t::iterator>::iterator_category, std::random_access_iterator_tag>);
+static_assert(std::is_convertible_v<rv_map_t::iterator, rv_map_t::const_iterator>);
+static_assert(!std::is_convertible_v<rv_map_t::const_iterator, rv_map_t::iterator>);
+static_assert(!std::is_convertible_v<rv_map_t::iterator, bool>);
+static_assert(std::is_nothrow_default_constructible_v<rv_map_t::iterator>);
+#if defined(__cpp_lib_ranges)
+static_assert(std::contiguous_iterator<rv_map_t::iterator>);
+static_assert(std::contiguous_iterator<rv_map_t::const_iterator>);
+#endif
 static_assert(std::is_nothrow_move_constructible_v<rv_map_t>);
 static_assert(std::is_nothrow_move_assignable_v<rv_map_t>);
 
@@ -472,6 +494,45 @@ TEST_CASE("realloc_vector_too_large") {
     REQUIRE(v.capacity() == 0);
 }
 
+// ASan and TSan abort on an allocation this size unless allocator_may_return_null is set, and a
+// 32-bit process might get the 2 GB it asks for.
+#    if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#        define RV_HUGE_ALLOCATION_FAILS 0
+#    elif defined(__has_feature)
+#        if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#            define RV_HUGE_ALLOCATION_FAILS 0
+#        endif
+#    endif
+#    if !defined(RV_HUGE_ALLOCATION_FAILS)
+#        define RV_HUGE_ALLOCATION_FAILS (SIZE_MAX > UINT32_MAX)
+#    endif
+
+#    if RV_HUGE_ALLOCATION_FAILS
+// realloc returning null (relocatable) and malloc returning null (not): bad_alloc, and the
+// container as it was.
+TEST_CASE("realloc_vector_out_of_memory_changes_nothing") {
+    auto v = ud::realloc_vector<rv_pair_u64>();
+    for (std::uint64_t i = 0; i < 3; ++i) {
+        v.emplace_back(i, i);
+    }
+    auto const* data = v.data();
+    auto const capacity = v.capacity();
+    REQUIRE_THROWS_AS(v.reserve(v.max_size()), std::bad_alloc);
+    REQUIRE(v.data() == data);
+    REQUIRE(v.capacity() == capacity);
+    REQUIRE(v.size() == 3);
+    REQUIRE(v[2] == rv_pair_u64(2, 2));
+
+    auto s = ud::realloc_vector<std::string>();
+    s.emplace_back(std::size_t{100}, 'x');
+    auto const* sdata = s.data();
+    REQUIRE_THROWS_AS(s.reserve(s.max_size()), std::bad_alloc);
+    REQUIRE(s.data() == sdata);
+    REQUIRE(s.size() == 1);
+    REQUIRE(s[0] == std::string(100, 'x'));
+}
+#    endif
+
 TEST_CASE("realloc_vector_a_throw_with_room_left_changes_nothing") {
     auto v = ud::realloc_vector<rv_checked>();
     v.reserve(4);
@@ -633,6 +694,98 @@ TEST_CASE("realloc_vector_of_an_incomplete_type") {
     REQUIRE(root.children[99].value == 99);
     REQUIRE(root.children[99].children.size() == 1);
 }
+
+TEST_CASE("realloc_map_try_emplace_with_a_hint_and_a_pointer_key") {
+    int a = 0;
+    int b = 0;
+    auto m = ud::realloc_map<void const*, int>();
+    m.try_emplace(&a, 1);
+    m.try_emplace(m.find(&a), &b, 2); // did not compile while the iterator was a pointer
+    REQUIRE(m.size() == 2);
+    REQUIRE(m.at(&b) == 2);
+
+    auto flags = ud::realloc_map<bool, int>();
+    flags.try_emplace(flags.end(), true, 3);
+    REQUIRE(flags.at(true) == 3);
+}
+
+TEST_CASE("realloc_vector_iterators") {
+    auto v = ud::realloc_vector<int>();
+    for (int i = 0; i < 10; ++i) {
+        v.push_back(i);
+    }
+    auto it = v.begin();
+    ud::realloc_vector<int>::const_iterator cit = it; // iterator to const_iterator
+    REQUIRE(cit == it);
+    REQUIRE(it == cit);
+    REQUIRE(v.end() - v.cbegin() == 10);
+    REQUIRE(v.cend() - v.begin() == 10);
+    it += 3;
+    REQUIRE(*it == 3);
+    REQUIRE(it[2] == 5);
+    REQUIRE(*(it + 1) == 4);
+    REQUIRE(*(1 + it) == 4);
+    REQUIRE(*(it - 1) == 2);
+    REQUIRE(*it++ == 3);
+    REQUIRE(*it-- == 4);
+    REQUIRE(*--it == 2);
+    REQUIRE(*++it == 3);
+    REQUIRE(cit < it);
+    REQUIRE(it > cit);
+    REQUIRE(cit <= it);
+    REQUIRE(it >= cit);
+    REQUIRE(it != cit);
+    *it = 30;
+    REQUIRE(v[3] == 30);
+
+    auto pairs = ud::realloc_vector<rv_pair_u64>();
+    pairs.emplace_back(1, 2);
+    REQUIRE(pairs.begin()->second == 2);
+    REQUIRE(std::distance(pairs.begin(), pairs.end()) == 1);
+    REQUIRE(ud::realloc_vector<int>::iterator() == ud::realloc_vector<int>::iterator());
+}
+
+#if defined(__linux__)
+
+// A megabyte, relocatable: the growth must not put it on the stack, which a thread's stack does not
+// have room for (std::vector builds the new element in the new block and never does).
+struct rv_big {
+    std::array<unsigned char, std::size_t{1} << 20U> bytes;
+    explicit rv_big(int v)
+        : bytes{} {
+        bytes.front() = static_cast<unsigned char>(v);
+        bytes.back() = static_cast<unsigned char>(v);
+    }
+};
+static_assert(ud::is_trivially_relocatable_v<rv_big>);
+
+TEST_CASE("realloc_vector_grows_a_large_element_on_a_small_stack") {
+    struct result {
+        bool ok = false;
+    };
+    auto grow = [](void* arg) -> void* {
+        auto v = ud::realloc_vector<rv_big>();
+        for (int i = 0; i < 5; ++i) {
+            v.emplace_back(i); // four growths
+        }
+        static_cast<result*>(arg)->ok =
+            v.size() == 5 && v[4].bytes.front() == 4 && v[4].bytes.back() == 4 && v[0].bytes.back() == 0;
+        return nullptr;
+    };
+    auto attr = pthread_attr_t{};
+    REQUIRE(pthread_attr_init(&attr) == 0);
+    // 128 KB, musl's default thread stack and an eighth of the element
+    REQUIRE(pthread_attr_setstacksize(&attr, std::max(static_cast<std::size_t>(PTHREAD_STACK_MIN), std::size_t{128} << 10U)) ==
+            0);
+    auto r = result();
+    auto thread = pthread_t{};
+    REQUIRE(pthread_create(&thread, &attr, grow, &r) == 0);
+    REQUIRE(pthread_join(thread, nullptr) == 0);
+    pthread_attr_destroy(&attr);
+    REQUIRE(r.ok);
+}
+
+#endif
 
 TEST_CASE("realloc_map_round_trips") {
     constexpr auto n = std::uint64_t{300000};
