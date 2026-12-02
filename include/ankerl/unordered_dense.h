@@ -1521,16 +1521,15 @@ struct group_block : Group {
 // The bytes table::index() hands out (#299): no padding, so the bytes are the whole state, and the
 // sizes every number about the index in notes/index-design.md is in. group_big's index is four bytes
 // on a 32 bit target, which makes its block 88 there; index_format_id keeps the two apart.
-static_assert(sizeof(group_block<bucket_type::group>) == 88,
-              "group_block<group> must stay 88 bytes without padding");
+static_assert(sizeof(group_block<bucket_type::group>) == 88, "group_block<group> must stay 88 bytes without padding");
 static_assert(sizeof(std::size_t) != 8 || sizeof(group_block<bucket_type::group_big>) == 152,
               "group_block<group_big> must stay 152 bytes without padding on a 64 bit target");
-#if defined(__cpp_lib_has_unique_object_representations)
+#    if defined(__cpp_lib_has_unique_object_representations)
 static_assert(std::has_unique_object_representations_v<group_block<bucket_type::group>>,
               "group_block<group> must have unique object representations");
 static_assert(std::has_unique_object_representations_v<group_block<bucket_type::group_big>>,
               "group_block<group_big> must have unique object representations");
-#endif
+#    endif
 
 // An empty table's index (#329): as many groups as the smallest array has, every slot empty and every
 // counter zero, shared by every table of this group type without an array of its own, and never
