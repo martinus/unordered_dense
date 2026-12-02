@@ -542,3 +542,38 @@ jobs:
             echo "::error::find_package accepted version 99, so it is not checking versions"
             exit 1
           fi
+
+  # The oldest compilers the header supports, gcc 7 and clang 5 (with libc++ 5 and libstdc++ 10):
+  # #394 found 5.3.2 and 5.3.3 not compiling on clang 5 at all, and main failing on gcc 7 to 9 as
+  # soon as index() was used, and no other leg could have noticed. doctest and the unit tests need
+  # a newer compiler than the header does, so this builds and runs test/oldest_compiler/main.cpp
+  # alone, which instantiates every member of the table. docker run rather than a job container,
+  # because the actions would have to bring their own node into images this old. The images are
+  # pinned by digest: neither will ever be rebuilt on purpose, and a tag can be moved.
+  oldest-compiler:
+    name: Oldest compiler (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: clang 5
+            image: docker.io/silkeh/clang@sha256:68f994994d0c12563f4ce6bf34d78a19dc503e8e48778e4af33cf49abcd27133
+            build: |
+              for lib in libc++ libstdc++; do
+                clang++ --version | head -n 1
+                clang++ $FLAGS -stdlib=$lib test/oldest_compiler/main.cpp -o /tmp/oldest
+                LD_LIBRARY_PATH=/usr/local/lib /tmp/oldest
+              done
+          - name: gcc 7
+            image: docker.io/library/gcc@sha256:1938a2199146f37d7c5b697a66d4379b75e3cd6ca5e08380c6803ab25e0ba9a4
+            build: |
+              g++ --version | head -n 1
+              g++ $FLAGS test/oldest_compiler/main.cpp -o /tmp/oldest
+              /tmp/oldest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -v "$PWD:/w" -w /w -e FLAGS -e BUILD "${{ matrix.image }}" sh -ec "$BUILD"
+        env:
+          FLAGS: -std=c++17 -O2 -Wall -Wextra -Wconversion -Wold-style-cast -pedantic-errors -Werror -Iinclude
+          BUILD: ${{ matrix.build }}

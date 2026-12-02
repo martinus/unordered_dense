@@ -31,13 +31,13 @@ under the grep phrase given.
 | the map, single implementation file | `include/ankerl/unordered_dense.h` (+ `stl.h` = its std includes, split out for `import std`; both are needed to copy the header) |
 | opt-in huge page allocator | `include/ankerl/huge_page_allocator.h` (separate: needs `<sys/mman.h>`; never referenced by the map) |
 | opt-in file mapping for `map_view` | `include/ankerl/mapped_view.h` (separate: needs `<sys/mman.h>`; never referenced by the map) |
-| tests + benchmarks, one doctest binary `udm-test` | `test/unit/*.cpp`, `test/bench/*.cpp`, `test/bench/workloads.h` (the scored workloads), `test/app/` (doctest.h with `TEST_CASE_MAP`, allocator fixtures) |
+| tests + benchmarks, one doctest binary `udm-test` | `test/unit/*.cpp`, `test/bench/*.cpp`, `test/bench/workloads.h` (the scored workloads), `test/app/` (doctest.h with `TEST_CASE_MAP`, allocator fixtures), `test/oldest_compiler/main.cpp` (no doctest, for the gcc 7 and clang 5 legs) |
 | evidence, ~150 entries in 16 topic sections | `notes/index-design.md` — grep it before proposing anything; each section opens with **Where it stands** |
 | measurement harnesses | `scripts/ab/` — `README.md` there documents `run.sh` (paired), `maps.sh`/`maps_one.sh` (other maps, perf), the rest below |
 | mutation testing | `scripts/mutate/mutate.py`, bug files in `scripts/mutate/bugs/`; rules in the `mutation-fuzzing` skill |
 | fuzz corpora | `data/fuzz/<target>/`, replayed by the `fuzz` suite on every run; rules in the `mutation-fuzzing` skill |
 | linters | `scripts/lint/all.py` |
-| CI | `.github/workflows/main.yml` (32 legs), `bench.yml` (nine runners, push to `bench`) |
+| CI | `.github/workflows/main.yml` (34 legs), `bench.yml` (nine runners, push to `bench`) |
 
 ## Workflow
 
@@ -46,7 +46,7 @@ under the grep phrase given.
 - **Merge only when told.** "Merge when green": start `.claude/skills/issues/watch_ci.sh N` with
   `run_in_background` (it waits for the runs on the PR's current head; a loop over `gh pr checks`
   exits at once after a push, before any check exists), then merge only if every leg of
-  `gh pr checks N` reads `pass` (32 legs since December 2026, when MinGW 32 bit was dropped); otherwise report. Read the tabular view:
+  `gh pr checks N` reads `pass` (34 legs since December 2026: MinGW 32 bit dropped, gcc 7 and clang 5 added); otherwise report. Read the tabular view:
   the JSON `conclusion` is `""` while pending, not null.
 - **Stacked PR** (edits lines an open PR adds): branch from that branch, `--base <that-branch>`; after
   the first rebase-merges, `git rebase --onto origin/main <first> <second>`, force-push with lease,
@@ -80,6 +80,7 @@ dirs: `builddir/{clang_release,gcc_release,san_address,unity16,fuzz,...}`; `ninj
 CI legs to reproduce locally before pushing header or test changes, each caught a green-elsewhere failure:
 - 32-bit (gcc and clang): `g++ -m32 -std=c++17 -fsyntax-only -Wall -Wextra -Wconversion -Wold-style-cast -pedantic-errors -Iinclude -Itest -I$(dirname $(find subprojects/doctest-2.5.3 -name doctest.h)) <file>` — clang and MSVC each catch narrowings the other misses.
 - `-fno-exceptions` (both compilers) for anything that throws; the header has `ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()`.
+- Oldest compilers, gcc 7 and clang 5 (#394: 5.3.2 and 5.3.3 did not compile on clang 5, and no leg noticed): the `oldest-compiler` job in `main.yml` holds the image digests and flags; locally `podman run --rm -v "$PWD:/w:Z" -w /w docker.io/library/gcc:7 g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/oldest_compiler/main.cpp`, likewise `docker.io/silkeh/clang:5` with `-stdlib=libc++`.
 - MSVC (`/W4 /WX`, no local compiler): no `std::getenv` in tests, C4996 (#359 went red on four legs); use `fuzz::detail::env()`. A test's `if` on a constant: `if constexpr`.
 - **Unity leg whenever a test file is added or removed**: `ninja -C builddir/unity16 && ./builddir/unity16/test/udm-test` (`--unity=on --unity-size=16`). A new file shifts every later file's chunk and can collide anonymous-namespace names.
 - ASan+UBSan (`builddir/san_address`) for anything touching memory or the index.

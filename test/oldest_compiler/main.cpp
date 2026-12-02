@@ -1,0 +1,56 @@
+#include <ankerl/unordered_dense.h>
+
+#include <cstdio>
+#include <string>
+#include <utility>
+
+// Compiled by the "Oldest compiler" CI legs, clang 5 and gcc 7, outside the meson suite: doctest
+// and the unit tests need a newer compiler than the header does. What breaks there is the header
+// failing to compile (#394: a deduction guide libc++ 5 lacks, a trait clang 5 has no builtin for,
+// a defaulted noexcept constructor that compilers before clang 9 and gcc 10 reject), so the
+// explicit instantiations below compile every member of the table, not only the ones used here.
+
+namespace ud = ankerl::unordered_dense;
+
+template class ud::detail::
+    table<int, int, ud::hash<int>, std::equal_to<int>, std::allocator<std::pair<int, int>>, ud::bucket_type::group, false>;
+template class ud::detail::table<std::string,
+                                 int,
+                                 ud::hash<std::string>,
+                                 std::equal_to<std::string>,
+                                 std::allocator<std::pair<std::string, int>>,
+                                 ud::bucket_type::group_big,
+                                 false>;
+template class ud::detail::
+    table<int, void, ud::hash<int>, std::equal_to<int>, std::allocator<int>, ud::bucket_type::group, true>;
+
+auto main() -> int {
+    // keys past 192 bytes take the long path of hash_bytes
+    auto map = ud::map<std::string, int>();
+    for (int i = 0; i < 10000; ++i) {
+        map[std::to_string(i) + std::string(200, 'x')] = i;
+    }
+    for (int i = 0; i < 10000; i += 2) {
+        map.erase(std::to_string(i) + std::string(200, 'x'));
+    }
+
+    auto set = ud::set<int>{1, 2, 3};
+    auto segmented = ud::segmented_map<int, int>();
+    for (int i = 0; i < 1000; ++i) {
+        segmented[i] = i;
+    }
+
+    auto ints = ud::map<int, int>();
+    for (int i = 0; i < 1000; ++i) {
+        ints[i] = 2 * i;
+    }
+    auto const view = ud::map_view<int, int>({ints.values().data(), ints.size()}, ints.index(), ud::trust::checked);
+
+    if (map.size() != 5000 || !map.contains("1" + std::string(200, 'x')) || set.size() != 3 || segmented.size() != 1000 ||
+        view.size() != 1000 || view.at(500) != 1000) {
+        std::puts("unexpected result");
+        return 1;
+    }
+    std::puts("ok");
+    return 0;
+}
