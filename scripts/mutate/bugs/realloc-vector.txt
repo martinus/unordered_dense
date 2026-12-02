@@ -7,14 +7,24 @@
 
 # the element is made after realloc has freed what the arguments refer to (v.emplace_back(v[0]))
 <<<
-            auto tmp = T(std::forward<Args>(args)...);
-            reallocate(new_capacity);
-            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-            auto* p = ::new (static_cast<void*>(m_end)) T(std::move(tmp));
+            std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
+            return *m_end++;
 ===
-            reallocate(new_capacity);
+            tmp->~T();
             // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-            auto* p = ::new (static_cast<void*>(m_end)) T(std::forward<Args>(args)...);
+            ::new (static_cast<void*>(m_end)) T(std::forward<Args>(args)...);
+            return *m_end++;
+>>>
+
+# the new element is moved into the grown block instead of relocated by its bytes: a declared
+# relocatable T whose move throws then leaves the capacity changed and the element missing
+<<<
+            std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
+            return *m_end++;
+===
+            auto* p = ::new (static_cast<void*>(m_end)) T(std::move(*tmp));
+            tmp->~T();
+            return *(++m_end, p);
 >>>
 
 # growth by one element instead of doubling: correct, and quadratic. realloc_vector_grows_by_realloc
