@@ -233,8 +233,7 @@ struct sv_throwing {
         ++live;
     }
     auto operator=(sv_throwing const&) -> sv_throwing& = default;
-    // NOLINTNEXTLINE(performance-noexcept-move-constructor,hicpp-noexcept-move)
-    auto operator=(sv_throwing&&) noexcept(false) -> sv_throwing& = default;
+    auto operator=(sv_throwing&&) -> sv_throwing& = default;
     ~sv_throwing() {
         --live;
     }
@@ -250,10 +249,16 @@ struct sv_throwing {
 using sv_throwing_vec =
     ankerl::unordered_dense::segmented_vector<sv_throwing, test::id_allocator<sv_throwing>, sizeof(sv_throwing) * 4>;
 
+// First thing in each test, so one that failed partway leaves nothing set for the next.
+void reset_sv_throwing() {
+    sv_throwing::live = 0;
+    sv_throwing::throw_after = -1;
+}
+
 } // namespace
 
 TEST_CASE("segmented_vector_constructors_that_throw_partway_leak_nothing") {
-    REQUIRE(sv_throwing::live == 0);
+    reset_sv_throwing();
     auto counts = test::alloc_counts{};
     {
         auto source = sv_throwing_vec(test::id_allocator<sv_throwing>(1, &counts));
@@ -276,34 +281,43 @@ TEST_CASE("segmented_vector_constructors_that_throw_partway_leak_nothing") {
 
             // A different allocator: the move goes element by element, and each one can throw.
             auto moved_from = source;
+            auto const with_moved_from = counts.allocations - counts.deallocations;
             sv_throwing::throw_after = fail_at;
             REQUIRE_THROWS_AS(sv_throwing_vec(std::move(moved_from), test::id_allocator<sv_throwing>(2, &counts)),
                               std::runtime_error);
             REQUIRE(sv_throwing::live == 20); // source and moved_from; nothing of the half-made one
+            REQUIRE(counts.allocations - counts.deallocations == with_moved_from);
         }
-        sv_throwing::throw_after = -1;
     }
     REQUIRE(sv_throwing::live == 0);
     REQUIRE(counts.allocations == counts.deallocations);
 }
 
 TEST_CASE("segmented_map_copy_that_throws_partway_leaks_nothing") {
-    REQUIRE(sv_throwing::live == 0);
+    reset_sv_throwing();
+    using pair_t = std::pair<int, sv_throwing>;
+    using map_t = ankerl::unordered_dense::
+        segmented_map<int, sv_throwing, ankerl::unordered_dense::hash<int>, std::equal_to<int>, test::id_allocator<pair_t>>;
+    // 8 byte pairs, 512 to a 4 KB segment: three segments, and a throw in each of them
+    constexpr int entries = 1500;
+    static_assert(sizeof(pair_t) == 8);
+    auto counts = test::alloc_counts{};
     {
-        using map_t = ankerl::unordered_dense::segmented_map<int, sv_throwing>;
-        auto map = map_t();
-        for (int i = 0; i < 300; ++i) {
-            map.try_emplace(i, i); // several 4 KB segments
+        auto map = map_t(test::id_allocator<pair_t>(1, &counts));
+        for (int i = 0; i < entries; ++i) {
+            map.try_emplace(i, i);
         }
-        for (int fail_at : {0, 100, 299}) {
+        auto const outstanding = counts.allocations - counts.deallocations;
+        for (int fail_at : {0, 700, entries - 1}) {
             CAPTURE(fail_at);
             sv_throwing::throw_after = fail_at;
             REQUIRE_THROWS_AS(map_t{map}, std::runtime_error);
-            REQUIRE(sv_throwing::live == 300);
+            REQUIRE(sv_throwing::live == entries);
+            REQUIRE(counts.allocations - counts.deallocations == outstanding);
         }
-        sv_throwing::throw_after = -1;
     }
     REQUIRE(sv_throwing::live == 0);
+    REQUIRE(counts.allocations == counts.deallocations);
 }
 
 #endif

@@ -651,8 +651,7 @@
 # A copy that throws partway then never runs the destructor: the elements copied so far and their
 # segments leak. Only a counted element or LeakSanitizer sees it.
 <<<
-        : segmented_vector(
-              Allocator(vec_alloc_traits::select_on_container_copy_construction(other.m_blocks.get_allocator()))) {
+        : segmented_vector(std::allocator_traits<Allocator>::select_on_container_copy_construction(other.get_allocator())) {
 ===
         : m_blocks(vec_alloc_traits::select_on_container_copy_construction(other.m_blocks.get_allocator())) {
 >>>
