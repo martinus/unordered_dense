@@ -24,7 +24,7 @@ Checks: >-
   -readability-identifier-length,
   -readability-magic-numbers,
   -readability-use-concise-preprocessor-directives,
-HeaderFilterRegex: '.*unordered_dense\.h'
+HeaderFilterRegex: '(^|.*/)include/ankerl/[^/]*\.h$'
 CheckOptions:
   cppcoreguidelines-avoid-do-while.IgnoreMacros: 'true'
   readability-identifier-naming.MacroDefinitionCase: 'UPPER_CASE'

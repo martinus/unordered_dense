@@ -26,7 +26,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#ifndef ANKERL_UNORDERED_DENSE_MAPPED_VIEW_H
+// The guard is named after the library, not after the file's path as llvm-header-guard wants.
+#ifndef ANKERL_UNORDERED_DENSE_MAPPED_VIEW_H // NOLINT(llvm-header-guard)
 #define ANKERL_UNORDERED_DENSE_MAPPED_VIEW_H
 
 // A separate header rather than a section of unordered_dense.h, because it needs <sys/mman.h>.
@@ -119,11 +120,15 @@ class mapped_file {
     std::size_t m_size = 0;        // the file's size
 
     // Closes the descriptor on every way out of the constructor.
-    struct descriptor {
-        int fd;
+    class descriptor {
+        int m_fd;
+
+    public:
         explicit descriptor(char const* path)
-            : fd(::open(path, O_RDONLY | O_CLOEXEC)) { // NOLINT(cppcoreguidelines-pro-type-vararg)
-            if (fd < 0) {
+            // open is variadic in POSIX's declaration
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+            : m_fd(::open(path, O_RDONLY | O_CLOEXEC)) {
+            if (m_fd < 0) {
                 detail::on_error_mapping(errno, "ankerl::unordered_dense::mapped_file: open");
             }
         }
@@ -132,7 +137,11 @@ class mapped_file {
         auto operator=(descriptor const&) -> descriptor& = delete;
         auto operator=(descriptor&&) -> descriptor& = delete;
         ~descriptor() {
-            ::close(fd);
+            ::close(m_fd);
+        }
+
+        [[nodiscard]] auto fd() const noexcept -> int {
+            return m_fd;
         }
     };
 
@@ -170,8 +179,8 @@ class mapped_file {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
             ::munmap(reinterpret_cast<void*>(aligned + len), tail);
         }
-        auto* region = reinterpret_cast<std::byte*>(
-            aligned); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+        auto* region = reinterpret_cast<std::byte*>(aligned);
 #    if defined(MADV_HUGEPAGE)
         ::madvise(region, len, MADV_HUGEPAGE);
 #    endif
@@ -212,7 +221,7 @@ public:
         : mapped_file() {
         auto const d = descriptor(path);
         struct stat st{};
-        if (::fstat(d.fd, &st) != 0) {
+        if (::fstat(d.fd(), &st) != 0) {
             detail::on_error_mapping(errno, "ankerl::unordered_dense::mapped_file: fstat");
         }
         if constexpr (sizeof(st.st_size) > sizeof(std::size_t)) {
@@ -229,10 +238,10 @@ public:
             auto flags = MAP_SHARED;
 #    if defined(MAP_POPULATE)
             if (how == mapping::file_populated) {
-                flags |= MAP_POPULATE;
+                flags |= MAP_POPULATE; // NOLINT(hicpp-signed-bitwise) -- mmap's flags are an int
             }
 #    endif
-            auto* p = ::mmap(nullptr, m_size, PROT_READ, flags, d.fd, 0);
+            auto* p = ::mmap(nullptr, m_size, PROT_READ, flags, d.fd(), 0);
             if (p == MAP_FAILED) { // NOLINT(cppcoreguidelines-pro-type-cstyle-cast,performance-no-int-to-ptr)
                 detail::on_error_mapping(errno, "ankerl::unordered_dense::mapped_file: mmap");
             }
@@ -245,7 +254,7 @@ public:
         // Below one huge page there is no huge page to get: map exactly the file's size.
         m_region_size = m_size < huge_page_size ? m_size : (m_size + huge_page_size - 1) / huge_page_size * huge_page_size;
         m_region = map_anonymous(m_region_size);
-        read_into(d.fd);
+        read_into(d.fd());
         ::mprotect(m_region, m_region_size, PROT_READ);
     }
 
