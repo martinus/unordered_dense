@@ -1159,3 +1159,8 @@ both an octave geomean of five sizes. The table script prints every variant as a
 Three rounds of all 16 binaries at 250000, 1M and 4M take ~8 minutes, one round at 16M ~8 more;
 `-v 'vector|realloc'` halves both. Smoke with `-b 1000 -r 1 -o 10000`. The numbers are in
 `notes/index-design.md`, "A value container that grows with realloc".
+
+`scripts/ab/realloc_vector_score.cpp` runs one of the score's five workloads on a map whose values
+are in a `std::vector` (`-DUDM_RV=0`) or a `realloc_vector` (`-DUDM_RV=1`), one workload per process
+for `perf stat`; the build line is in its header. The numbers are in `notes/index-design.md`,
+"`realloc_vector`'s growth is at the reserved ceiling".
