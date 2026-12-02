@@ -26,7 +26,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#ifndef ANKERL_UNORDERED_DENSE_REALLOC_VECTOR_H
+// The guard is named after the library, not after the file's path as llvm-header-guard wants.
+#ifndef ANKERL_UNORDERED_DENSE_REALLOC_VECTOR_H // NOLINT(llvm-header-guard)
 #define ANKERL_UNORDERED_DENSE_REALLOC_VECTOR_H
 
 // A separate header rather than a section of unordered_dense.h, because it is an opt-in whose one
