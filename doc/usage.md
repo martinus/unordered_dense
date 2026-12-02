@@ -897,8 +897,9 @@ clang 23, glibc with its default malloc settings, each an average over an octave
 From 4M entries (1M for the 72 byte pairs) that is within a few percent of reserving the values in
 advance; `segmented_map`, which never moves its values, builds 16 byte pairs faster below 4M. Peak
 memory goes down to 0.76-0.83, because the old and the new block do not have to exist at the same
-time. Lookups, erase and iteration do not change: the values are as contiguous as in a
-`std::vector`, and the iterator is a plain pointer.
+time. Lookups and iteration run the same code as on a `std::vector`: the values are as contiguous
+and the container keeps the same three pointers, so the score's find and iterate workloads run
+within 0.998-1.001 of the instructions under clang and gcc.
 
 * **Only a relocatable type is grown with `realloc`.** `ankerl::unordered_dense::is_trivially_relocatable<T>`
   is true for a trivial move constructor and a trivial destructor. That includes `std::pair` of
@@ -912,7 +913,9 @@ time. Lookups, erase and iteration do not change: the values are as contiguous a
 * **It has no allocator.** The allocator interface cannot grow a block in place, so the container
   calls `malloc`, `realloc` and `free` itself. It cannot be combined with `pmr::`, with
   `huge_page_allocator`, or with a replaced global `operator new`; `allocator_type` is
-  `std::allocator` only so that the index has one.
+  `std::allocator` only so that the index has one. For huge pages, ask glibc's `malloc` instead:
+  `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` took a build of 4M 16 byte pairs from 390000 page faults
+  to 25000 (the time was not measured).
 * **`values()` and `extract()` return a `realloc_vector`**, not a `std::vector`. It has the parts
   of `std::vector` the map uses (`data()`, `size()`, `reserve()`, `emplace_back()`, `pop_back()`,
   `assign()`, iterators, `shrink_to_fit()`), and the same exception guarantees.
