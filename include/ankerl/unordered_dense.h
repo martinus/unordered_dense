@@ -1306,11 +1306,9 @@ public:
     // propagate_on_container_move_assignment, so with a propagating allocator it adopted other's
     // and the allocator the caller named was quietly dropped.
     //
-    // This and the two copy constructors below delegate to the allocator constructor before they
-    // move or copy anything (#401). Then the object is complete when the body runs, so a move or a
-    // copy that throws partway, or an allocation that fails, runs the destructor, which destroys
-    // the elements made so far and frees the segments. Initializing m_blocks directly left that to
-    // m_blocks' own destructor, which frees the array of segment pointers and nothing it points to.
+    // This and both copy constructors delegate, so the object is complete before anything is moved
+    // or copied, and a throw partway runs the destructor. Initializing m_blocks directly left only
+    // its own destructor, which frees the array of segment pointers and not the segments (#401).
     segmented_vector(segmented_vector&& other, Allocator alloc) noexcept(allocators_always_equal)
         : segmented_vector(alloc) {
         if (allocators_always_equal || alloc == other.get_allocator()) {
@@ -1331,8 +1329,7 @@ public:
         : segmented_vector(std::move(other), other.get_allocator()) {}
 
     segmented_vector(segmented_vector const& other)
-        : segmented_vector(
-              Allocator(vec_alloc_traits::select_on_container_copy_construction(other.m_blocks.get_allocator()))) {
+        : segmented_vector(std::allocator_traits<Allocator>::select_on_container_copy_construction(other.get_allocator())) {
         append_everything_from(other);
     }
 
