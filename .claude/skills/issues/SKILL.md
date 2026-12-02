@@ -133,8 +133,8 @@ While waiting for an answer, work the next subject. Never block the loop on a qu
 ```sh
 git push -u origin <branch>
 gh pr create --base main --head <branch> --title "..." --body-file <file>   # no attribution footer
-.claude/skills/issues/watch_ci.sh N                   # run_in_background; waits on the current head's runs
-gh pr checks N                                        # all legs pass (34 on 2026-10-02): merge
+.claude/skills/issues/watch_ci.sh N                   # run_in_background; waits on the current head's runs; exit 2: a fork awaits approval
+gh pr checks N                                        # every leg reads pass (count: CLAUDE.md): merge
 gh run view <run-id> --log-failed | tail -80          # a red leg: diagnose, fix, push, watch again
 gh pr merge N --rebase --delete-branch=false
 gh issue view M --json state -q .state                # for every issue the PR names

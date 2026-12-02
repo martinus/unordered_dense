@@ -6,6 +6,7 @@ from time import perf_counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 
+SKIPPED = 77  # the exit code a linter uses to say it checked nothing
 
 def _run_linter(path: Path):
     """Run a single linter and return (name, returncode, duration, stdout, stderr).
@@ -42,22 +43,24 @@ def main():
         for fut in as_completed(futures):
             res = fut.result()
             results.append(res)
-            rc |= res["returncode"]
+            # Exit 77 is a skip (lint-clang-format.py without the pinned version): its own mark,
+            # never a tick, because a linter that checked nothing must not look like one that
+            # passed (2026-12-02, #394 reached CI with three format violations that way).
+            skipped = res["returncode"] == SKIPPED
+            if not skipped:
+                rc |= res["returncode"]
             # Not a nested same-quote f-string: that is Python 3.12 syntax, and this file has to
             # parse on whatever the contributor has.
-            mark = "⛔" if res["returncode"] else "✅"
+            mark = "⚠️ SKIPPED" if skipped else "⛔" if res["returncode"] else "✅"
             print(f"  {res['duration']:0.2f}s {mark} {res['name']}")
-            # A linter that passes still has something to say: lint-clang-format.py reports that it
-            # skipped, because the pinned clang-format is not installed. Folding that into a bare
-            # tick would make a linter that checked nothing look exactly like one that passed.
-            if not res["returncode"] and res["stdout"].strip():
+            if (skipped or not res["returncode"]) and res["stdout"].strip():
                 for line in res["stdout"].strip().split("\n"):
                     print(f"      {line}")
 
 
     # Print failures first (with captured output), then a brief timing summary.
     print()
-    failures = [r for r in results if r["returncode"]]
+    failures = [r for r in results if r["returncode"] and r["returncode"] != SKIPPED]
     for r in failures:
         if r["stdout"]:
             print(r["stdout"].rstrip())

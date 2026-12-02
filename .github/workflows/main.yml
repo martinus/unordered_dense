@@ -44,8 +44,8 @@ jobs:
       # give us before this was pinned.
       - run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
       # clang-format is pinned for the same reason and installed from pip, because there is no
-      # clang-format 21 in the runner image's apt. The script skips a version that is not the
-      # pinned one, so an unpinned install here would quietly check nothing.
+      # clang-format 21 in the runner image's apt. Without the pinned version the script skips,
+      # and on CI a skip fails.
       - run: pip install clang-format==21.1.8
       # all.py runs every scripts/lint/lint-*.py there is. Naming them one by one here is how
       # lint-stdint-types-modules.py came to exist without any job running it.

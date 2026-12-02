@@ -11,6 +11,13 @@ head=$(gh pr view "$n" --json headRefOid -q .headRefOid)
 for _ in $(seq 1 60); do
     total=$(gh run list --commit "$head" --json status -q 'length')
     open=$(gh run list --commit "$head" --json status -q '[.[] | select(.status != "completed")] | length')
+    # A fork's PR runs only once the owner approves it: its run is "completed" with conclusion
+    # action_required and no checks (#394), which the test below would take for a finished run.
+    waiting=$(gh run list --commit "$head" --json conclusion -q '[.[] | select(.conclusion == "action_required")] | length')
+    if [ "${waiting:-0}" -gt 0 ]; then
+        echo "approval needed: a fork's runs wait for the owner to approve them in the Actions tab, head ${head:0:7}"
+        exit 2
+    fi
     if [ "${total:-0}" -gt 0 ] && [ "${open:-1}" = 0 ]; then
         gh pr checks "$n" | awk -F'\t' '{print $2}' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'
         echo "head ${head:0:7}"
