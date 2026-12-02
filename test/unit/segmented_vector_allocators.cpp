@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -202,3 +203,107 @@ TEST_CASE("segmented_vector_move_assign_frees_the_blocks_it_replaces") {
     }
     REQUIRE(counts.allocations == counts.deallocations);
 }
+
+#if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+
+// #401: the copy constructors and the allocator-extended move constructor did not delegate, so when
+// a copy or a move threw partway the destructor never ran, and the elements already made and the
+// segments holding them leaked. A copy and a move that throw on request, counted, so the test sees
+// every element the container made; the counting allocator sees every segment.
+namespace {
+
+struct sv_throwing {
+    static inline int live = 0;
+    static inline int throw_after = -1; // copies and moves until one throws; -1 never
+    int value;
+
+    explicit sv_throwing(int v)
+        : value(v) {
+        ++live;
+    }
+    sv_throwing(sv_throwing const& other)
+        : value(other.value) {
+        maybe_throw();
+        ++live;
+    }
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor,hicpp-noexcept-move,bugprone-exception-escape)
+    sv_throwing(sv_throwing&& other) noexcept(false)
+        : value(other.value) {
+        maybe_throw();
+        ++live;
+    }
+    auto operator=(sv_throwing const&) -> sv_throwing& = default;
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor,hicpp-noexcept-move)
+    auto operator=(sv_throwing&&) noexcept(false) -> sv_throwing& = default;
+    ~sv_throwing() {
+        --live;
+    }
+
+    static void maybe_throw() {
+        if (throw_after >= 0 && throw_after-- == 0) {
+            throw std::runtime_error("sv_throwing");
+        }
+    }
+};
+
+// four elements per segment, so ten are three segments
+using sv_throwing_vec =
+    ankerl::unordered_dense::segmented_vector<sv_throwing, test::id_allocator<sv_throwing>, sizeof(sv_throwing) * 4>;
+
+} // namespace
+
+TEST_CASE("segmented_vector_constructors_that_throw_partway_leak_nothing") {
+    REQUIRE(sv_throwing::live == 0);
+    auto counts = test::alloc_counts{};
+    {
+        auto source = sv_throwing_vec(test::id_allocator<sv_throwing>(1, &counts));
+        for (int i = 0; i < 10; ++i) {
+            source.emplace_back(i);
+        }
+        auto const outstanding = counts.allocations - counts.deallocations;
+        for (int fail_at = 0; fail_at < 10; ++fail_at) {
+            CAPTURE(fail_at);
+
+            sv_throwing::throw_after = fail_at;
+            REQUIRE_THROWS_AS(sv_throwing_vec{source}, std::runtime_error);
+            REQUIRE(sv_throwing::live == 10);
+            REQUIRE(counts.allocations - counts.deallocations == outstanding);
+
+            sv_throwing::throw_after = fail_at;
+            REQUIRE_THROWS_AS(sv_throwing_vec(source, test::id_allocator<sv_throwing>(2, &counts)), std::runtime_error);
+            REQUIRE(sv_throwing::live == 10);
+            REQUIRE(counts.allocations - counts.deallocations == outstanding);
+
+            // A different allocator: the move goes element by element, and each one can throw.
+            auto moved_from = source;
+            sv_throwing::throw_after = fail_at;
+            REQUIRE_THROWS_AS(sv_throwing_vec(std::move(moved_from), test::id_allocator<sv_throwing>(2, &counts)),
+                              std::runtime_error);
+            REQUIRE(sv_throwing::live == 20); // source and moved_from; nothing of the half-made one
+        }
+        sv_throwing::throw_after = -1;
+    }
+    REQUIRE(sv_throwing::live == 0);
+    REQUIRE(counts.allocations == counts.deallocations);
+}
+
+TEST_CASE("segmented_map_copy_that_throws_partway_leaks_nothing") {
+    REQUIRE(sv_throwing::live == 0);
+    {
+        using map_t = ankerl::unordered_dense::segmented_map<int, sv_throwing>;
+        auto map = map_t();
+        for (int i = 0; i < 300; ++i) {
+            map.try_emplace(i, i); // several 4 KB segments
+        }
+        for (int fail_at : {0, 100, 299}) {
+            CAPTURE(fail_at);
+            sv_throwing::throw_after = fail_at;
+            REQUIRE_THROWS_AS(map_t{map}, std::runtime_error);
+            REQUIRE(sv_throwing::live == 300);
+        }
+        sv_throwing::throw_after = -1;
+    }
+    REQUIRE(sv_throwing::live == 0);
+}
+
+#endif

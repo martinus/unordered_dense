@@ -127,11 +127,11 @@
 # insert: a new key whose fingerprint matches one already at home is reported as present, and is
 # never inserted.
 <<<
-                auto const value_idx = home.m_index[first_lane(lanes)];
-                if (m_equal(key, get_key(m_values[value_idx]))) {
+            auto const value_idx = home.m_index[first_lane(lanes)];
+            if (m_equal(key, get_key(m_values[value_idx]))) {
 ===
-                auto const value_idx = home.m_index[first_lane(lanes)];
-                if (true) {
+            auto const value_idx = home.m_index[first_lane(lanes)];
+            if (true) {
 >>>
 
 # the candidate loop drops the lowest bit by shifting instead of clearing it
@@ -645,4 +645,33 @@
             if (group.m_overflows[counter] == 0 || delta == m_group_mask) {
 ===
             if (group.m_overflows[counter] == 0) {
+>>>
+
+# a segmented_vector's copy constructor initializes its blocks instead of delegating again (#401)
+# A copy that throws partway then never runs the destructor: the elements copied so far and their
+# segments leak. Only a counted element or LeakSanitizer sees it.
+<<<
+        : segmented_vector(
+              Allocator(vec_alloc_traits::select_on_container_copy_construction(other.m_blocks.get_allocator()))) {
+===
+        : m_blocks(vec_alloc_traits::select_on_container_copy_construction(other.m_blocks.get_allocator())) {
+>>>
+
+# the same for the copy constructor that takes an allocator (#401)
+<<<
+    segmented_vector(segmented_vector const& other, Allocator alloc)
+        : segmented_vector(alloc) {
+===
+    segmented_vector(segmented_vector const& other, Allocator alloc)
+        : m_blocks(vec_alloc(alloc)) {
+>>>
+
+# the same for the move constructor that takes an allocator, whose element-wise move between
+# allocators that differ can throw (#401)
+<<<
+    segmented_vector(segmented_vector&& other, Allocator alloc) noexcept(allocators_always_equal)
+        : segmented_vector(alloc) {
+===
+    segmented_vector(segmented_vector&& other, Allocator alloc) noexcept(allocators_always_equal)
+        : m_blocks(vec_alloc(alloc)) {
 >>>
