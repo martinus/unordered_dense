@@ -10,20 +10,20 @@
             auto tmp = T(std::forward<Args>(args)...);
             reallocate(new_capacity);
             // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-            auto* p = ::new (static_cast<void*>(m_data + m_size)) T(std::move(tmp));
+            auto* p = ::new (static_cast<void*>(m_end)) T(std::move(tmp));
 ===
             reallocate(new_capacity);
             // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-            auto* p = ::new (static_cast<void*>(m_data + m_size)) T(std::forward<Args>(args)...);
+            auto* p = ::new (static_cast<void*>(m_end)) T(std::forward<Args>(args)...);
 >>>
 
 # growth by one element instead of doubling: correct, and quadratic. realloc_vector_grows_by_realloc
 # fails at once; under ASan the 300000 entry map after it then runs into the timeout, so the
 # verdict reads "hang"
 <<<
-        return m_capacity * 2;
+        return c * 2;
 ===
-        return m_capacity + 1;
+        return c + 1;
 >>>
 
 # the fallback moves with a move that may throw, so a throw leaves half the elements moved from
@@ -48,10 +48,12 @@
 # the old elements are never destroyed after the fallback moved them (reserve and growth alike)
 <<<
     void adopt(T* fresh, std::size_t new_capacity) noexcept {
+        auto const n = size();
         destroy_all();
         std::free(m_data);
 ===
     void adopt(T* fresh, std::size_t new_capacity) noexcept {
+        auto const n = size();
         std::free(m_data);
 >>>
 
@@ -72,42 +74,42 @@
 # destruction is skipped for every relocatable type, also for one declared relocatable that owns memory
 <<<
     void destroy_all() noexcept {
-        std::destroy_n(m_data, m_size);
+        std::destroy(m_data, m_end);
     }
 ===
     void destroy_all() noexcept {
         if constexpr (!is_trivially_relocatable_v<T>) {
-            std::destroy_n(m_data, m_size);
+            std::destroy(m_data, m_end);
         }
     }
 >>>
 
 # pop_back forgets the destructor
 <<<
-        --m_size;
-        m_data[m_size].~T();
+        --m_end;
+        m_end->~T();
 ===
-        --m_size;
+        --m_end;
 >>>
 
 # the move leaves the source owning the block: two frees
 <<<
         : m_data(std::exchange(other.m_data, nullptr))
-        , m_size(std::exchange(other.m_size, 0))
-        , m_capacity(std::exchange(other.m_capacity, 0)) {}
+        , m_end(std::exchange(other.m_end, nullptr))
+        , m_cap(std::exchange(other.m_cap, nullptr)) {}
 ===
         : m_data(other.m_data)
-        , m_size(other.m_size)
-        , m_capacity(other.m_capacity) {}
+        , m_end(other.m_end)
+        , m_cap(other.m_cap) {}
 >>>
 
-# shrink_to_fit of an empty container frees the block and keeps its capacity
+# shrink_to_fit of an empty container frees the block and keeps its end of capacity
 <<<
-            m_data = nullptr;
-            m_capacity = 0;
+            m_end = nullptr;
+            m_cap = nullptr;
             return;
 ===
-            m_data = nullptr;
+            m_end = nullptr;
             return;
 >>>
 

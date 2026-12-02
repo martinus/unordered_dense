@@ -99,17 +99,20 @@ struct is_trivially_relocatable<std::pair<A, B>>
 // 72 byte pairs 0.42, 0.54, 0.61, 0.65. Peak memory 0.76-0.83, because the old and the new block do
 // not have to exist at the same time. From 4M entries (1M for the 72 byte pairs) that is within a
 // few percent of reserving the values in advance (notes/index-design.md, "A value container that
-// grows with realloc"). Lookups, erase and iteration do not change: the values are as contiguous
-// as in a std::vector.
+// grows with realloc"). Lookups and iteration run std::vector's code: the score's find and
+// iterate workloads within 0.998-1.001 of its instructions, under clang and gcc
+// (notes/index-design.md, "realloc_vector's growth is at the reserved ceiling").
 //
 // What it does not do. It allocates with malloc and never with an allocator, because the allocator
 // interface has no way to grow a block in place -- so it cannot be combined with pmr, with
 // huge_page_allocator, or with a replaced global operator new, and allocator_type is std::allocator
-// only so that the index has an allocator to take. A T that is not relocatable gets the std::vector
-// behaviour: a new block, the elements moved over with move_if_noexcept, the old block freed. A T
-// aligned beyond max_align_t is rejected, since malloc does not align for it. Like std::vector, it
-// can be named with an incomplete T (struct node { realloc_vector<node> children; };); T has to be
-// complete where the container is used.
+// only so that the index has an allocator to take. For huge pages, ask glibc's malloc instead:
+// GLIBC_TUNABLES=glibc.malloc.hugetlb=1 took a build of 4M 16 byte pairs from 390000 page faults
+// to 25000. A T that is not relocatable gets the std::vector behaviour: a new block, the elements
+// moved over with move_if_noexcept, the old block freed. A T aligned beyond max_align_t is
+// rejected, since malloc does not align for it. Like std::vector, it can be named with an
+// incomplete T (struct node { realloc_vector<node> children; };); T has to be complete where the
+// container is used.
 //
 // Exception guarantees are std::vector's: emplace_back and reserve leave the container unchanged
 // when they throw (unless a non-relocatable T's move constructor throws and T cannot be copied),
@@ -143,8 +146,8 @@ public:
 
     realloc_vector(realloc_vector&& other) noexcept
         : m_data(std::exchange(other.m_data, nullptr))
-        , m_size(std::exchange(other.m_size, 0))
-        , m_capacity(std::exchange(other.m_capacity, 0)) {}
+        , m_end(std::exchange(other.m_end, nullptr))
+        , m_cap(std::exchange(other.m_cap, nullptr)) {}
 
     // The allocators are always equal, so this takes the block like the plain move.
     realloc_vector(realloc_vector&& other, allocator_type const& /*alloc*/) noexcept
@@ -185,8 +188,8 @@ public:
 
     void swap(realloc_vector& other) noexcept {
         std::swap(m_data, other.m_data);
-        std::swap(m_size, other.m_size);
-        std::swap(m_capacity, other.m_capacity);
+        std::swap(m_end, other.m_end);
+        std::swap(m_cap, other.m_cap);
     }
 
     friend void swap(realloc_vector& a, realloc_vector& b) noexcept {
@@ -200,13 +203,13 @@ public:
         return m_data;
     }
     [[nodiscard]] auto size() const noexcept -> std::size_t {
-        return m_size;
+        return static_cast<std::size_t>(m_end - m_data);
     }
     [[nodiscard]] auto empty() const noexcept -> bool {
-        return m_size == 0;
+        return m_end == m_data;
     }
     [[nodiscard]] auto capacity() const noexcept -> std::size_t {
-        return m_capacity;
+        return static_cast<std::size_t>(m_cap - m_data);
     }
     [[nodiscard]] static constexpr auto max_size() noexcept -> std::size_t {
         // (max) in parentheses: <Windows.h> without NOMINMAX defines max as a macro
@@ -223,13 +226,13 @@ public:
         return m_data;
     }
     [[nodiscard]] auto end() noexcept -> T* {
-        return m_data + m_size;
+        return m_end;
     }
     [[nodiscard]] auto end() const noexcept -> T const* {
-        return m_data + m_size;
+        return m_end;
     }
     [[nodiscard]] auto cend() const noexcept -> T const* {
-        return m_data + m_size;
+        return m_end;
     }
 
     [[nodiscard]] auto operator[](std::size_t i) noexcept -> T& {
@@ -245,14 +248,14 @@ public:
         return m_data[0];
     }
     [[nodiscard]] auto back() noexcept -> T& {
-        return m_data[m_size - 1];
+        return m_end[-1];
     }
     [[nodiscard]] auto back() const noexcept -> T const& {
-        return m_data[m_size - 1];
+        return m_end[-1];
     }
 
     void reserve(std::size_t n) {
-        if (n > m_capacity) {
+        if (n > capacity()) {
             if (n > max_size()) {
                 on_error_length();
             }
@@ -261,26 +264,27 @@ public:
     }
 
     void shrink_to_fit() {
-        if (m_size == m_capacity) {
+        if (m_end == m_cap) {
             return;
         }
-        if (m_size == 0) {
+        if (m_end == m_data) {
             std::free(m_data); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
             m_data = nullptr;
-            m_capacity = 0;
+            m_end = nullptr;
+            m_cap = nullptr;
             return;
         }
-        reallocate(m_size);
+        reallocate(size());
     }
 
     template <class... Args>
     auto emplace_back(Args&&... args) -> T& {
-        if (m_size == m_capacity) {
+        if (m_end == m_cap) {
             return emplace_back_grow(std::forward<Args>(args)...);
         }
         // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-        auto* p = ::new (static_cast<void*>(m_data + m_size)) T(std::forward<Args>(args)...);
-        ++m_size;
+        auto* p = ::new (static_cast<void*>(m_end)) T(std::forward<Args>(args)...);
+        ++m_end;
         return *p;
     }
 
@@ -293,13 +297,13 @@ public:
     }
 
     void pop_back() noexcept {
-        --m_size;
-        m_data[m_size].~T();
+        --m_end;
+        m_end->~T();
     }
 
     void clear() noexcept {
         destroy_all();
-        m_size = 0;
+        m_end = m_data;
     }
 
     template <class It, class = typename std::iterator_traits<It>::iterator_category>
@@ -309,9 +313,14 @@ public:
     }
 
 private:
+    // Three pointers, as in std::vector, rather than a pointer, a size and a capacity: end() is then
+    // a load, where m_data + m_size costs a multiply for a T whose size is not a power of two, and a
+    // find compared with end() paid up to 6% more instructions for it. The size layout let clang
+    // unroll a loop over the map (0.54 of the cycles for 16 byte pairs), which std::vector does not
+    // get either (notes/index-design.md, "realloc_vector's growth is at the reserved ceiling").
     T* m_data = nullptr;
-    std::size_t m_size = 0;
-    std::size_t m_capacity = 0;
+    T* m_end = nullptr;
+    T* m_cap = nullptr;
 
     [[noreturn]] static void on_error_out_of_memory() {
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
@@ -339,31 +348,34 @@ private:
     }
 
     void destroy_all() noexcept {
-        std::destroy_n(m_data, m_size);
+        std::destroy(m_data, m_end);
     }
 
     // Takes over a block the elements were moved into, for a T that is not relocatable.
     void adopt(T* fresh, std::size_t new_capacity) noexcept {
+        auto const n = size();
         destroy_all();
         std::free(m_data); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
         m_data = fresh;
-        m_capacity = new_capacity;
+        m_end = fresh + n;
+        m_cap = fresh + new_capacity;
     }
 
     // Twice the capacity, as libstdc++ grows a std::vector; that is the growth the measurements
     // were taken with. folly's fbvector grows by 1.5 between 4 KB and 128 KB so that jemalloc can
     // reuse or extend the freed block, which a block that realloc moves does not need.
     [[nodiscard]] auto grown_capacity() const -> std::size_t {
-        if (m_capacity == 0) {
+        auto const c = capacity();
+        if (c == 0) {
             return 1;
         }
-        if (m_capacity >= max_size()) {
+        if (c >= max_size()) {
             on_error_length();
         }
-        if (m_capacity > max_size() / 2) {
+        if (c > max_size() / 2) {
             return max_size();
         }
-        return m_capacity * 2;
+        return c * 2;
     }
 
     // Moves the n elements at old into fresh, copying instead where a move could throw and a copy
@@ -385,24 +397,26 @@ private:
 #endif
     }
 
-    // new_capacity >= m_size and > 0. A failed realloc leaves the old block as it was; for a T that
+    // new_capacity >= size() and > 0. A failed realloc leaves the old block as it was; for a T that
     // is not relocatable the new block is made, filled, and only then taken over, so a throw leaves
     // the container as it was too.
     void reallocate(std::size_t new_capacity) {
         if constexpr (is_trivially_relocatable_v<T>) {
             // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
+            auto const n = size();
             auto* p = std::realloc(static_cast<void*>(m_data), new_capacity * sizeof(T));
             if (p == nullptr) {
                 on_error_out_of_memory();
             }
             m_data = static_cast<T*>(p);
-            m_capacity = new_capacity;
+            m_end = m_data + n;
+            m_cap = m_data + new_capacity;
         } else {
             auto* fresh = allocate_block(new_capacity);
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
             try {
 #endif
-                move_elements(m_data, m_size, fresh);
+                move_elements(m_data, size(), fresh);
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
             } catch (...) {
                 std::free(fresh); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
@@ -425,8 +439,8 @@ private:
             auto tmp = T(std::forward<Args>(args)...);
             reallocate(new_capacity);
             // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-            auto* p = ::new (static_cast<void*>(m_data + m_size)) T(std::move(tmp));
-            ++m_size;
+            auto* p = ::new (static_cast<void*>(m_end)) T(std::move(tmp));
+            ++m_end;
             return *p;
         } else {
             // std::vector's order: the new element first, while the old block and whatever the
@@ -437,7 +451,7 @@ private:
             try {
 #endif
                 // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-                p = ::new (static_cast<void*>(fresh + m_size)) T(std::forward<Args>(args)...);
+                p = ::new (static_cast<void*>(fresh + size())) T(std::forward<Args>(args)...);
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
             } catch (...) {
                 std::free(fresh); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
@@ -445,7 +459,7 @@ private:
             }
             try {
 #endif
-                move_elements(m_data, m_size, fresh);
+                move_elements(m_data, size(), fresh);
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
             } catch (...) {
                 p->~T();
@@ -454,7 +468,7 @@ private:
             }
 #endif
             adopt(fresh, new_capacity);
-            ++m_size;
+            ++m_end;
             return *p;
         }
     }
@@ -466,12 +480,11 @@ private:
     void append(It first, It last) {
         if constexpr (detail::is_forward_iterator_v<It>) {
             auto const n = static_cast<std::size_t>(std::distance(first, last));
-            if (n > max_size() - m_size) {
+            if (n > max_size() - size()) {
                 on_error_length();
             }
-            reserve(m_size + n);
-            std::uninitialized_copy(first, last, m_data + m_size);
-            m_size += n;
+            reserve(size() + n);
+            m_end = std::uninitialized_copy(first, last, m_end);
         } else {
             for (; first != last; ++first) {
                 emplace_back(*first);
