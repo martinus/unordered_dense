@@ -412,8 +412,8 @@ private:
     // the container as it was too.
     void reallocate(std::size_t new_capacity) {
         if constexpr (is_trivially_relocatable_v<T>) {
-            // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
             auto const n = size();
+            // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,hicpp-no-malloc)
             auto* p = std::realloc(static_cast<void*>(m_data), new_capacity * sizeof(T));
             if (p == nullptr) {
                 on_error_out_of_memory();
