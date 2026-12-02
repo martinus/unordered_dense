@@ -7,24 +7,32 @@
 
 # the element is made after realloc has freed what the arguments refer to (v.emplace_back(v[0]))
 <<<
-            std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
-            return *m_end++;
+        std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
+        return *m_end++;
 ===
-            tmp->~T();
-            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
-            ::new (static_cast<void*>(m_end)) T(std::forward<Args>(args)...);
-            return *m_end++;
+        tmp->~T();
+        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
+        ::new (static_cast<void*>(m_end)) T(std::forward<Args>(args)...);
+        return *m_end++;
 >>>
 
 # the new element is moved into the grown block instead of relocated by its bytes: a declared
 # relocatable T whose move throws then leaves the capacity changed and the element missing
 <<<
-            std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
-            return *m_end++;
+        std::memcpy(static_cast<void*>(m_end), static_cast<void const*>(tmp), sizeof(T));
+        return *m_end++;
 ===
-            auto* p = ::new (static_cast<void*>(m_end)) T(std::move(*tmp));
-            tmp->~T();
-            return *(++m_end, p);
+        auto* p = ::new (static_cast<void*>(m_end)) T(std::move(*tmp));
+        tmp->~T();
+        return *(++m_end, p);
+>>>
+
+# a large element is built on the stack, as every element was before: a thread's stack overflows
+# where std::vector's growth needs none (realloc_vector_grows_a_large_element_on_a_small_stack)
+<<<
+            if constexpr (sizeof(T) <= max_stack_element_bytes) {
+===
+            if constexpr (true) {
 >>>
 
 # growth by one element instead of doubling: correct, and quadratic. realloc_vector_grows_by_realloc
@@ -45,26 +53,41 @@
 
 # a throw while moving leaks what was already made in the new block
 <<<
-        } catch (...) {
-            std::destroy_n(fresh, i);
-            throw;
+            } catch (...) {
+                std::destroy_n(fresh, i);
+                throw;
+            }
+===
+            } catch (...) {
+                throw;
+            }
+>>>
+
+# the old elements are never destroyed after the fallback copied them (a move that may throw:
+# reserve and growth alike)
+<<<
+        if constexpr (!move_destroys()) {
+            destroy_all();
         }
 ===
-        } catch (...) {
-            throw;
+        if constexpr (!move_destroys()) {
         }
 >>>
 
-# the old elements are never destroyed after the fallback moved them (reserve and growth alike)
+# the one-pass move of a nothrow-movable T leaves the old element undestroyed
 <<<
-    void adopt(T* fresh, std::size_t new_capacity) noexcept {
-        auto const n = size();
-        destroy_all();
-        std::free(m_data);
+                ::new (static_cast<void*>(fresh + i)) T(std::move(old[i]));
+                old[i].~T();
 ===
-    void adopt(T* fresh, std::size_t new_capacity) noexcept {
-        auto const n = size();
-        std::free(m_data);
+                ::new (static_cast<void*>(fresh + i)) T(std::move(old[i]));
+>>>
+
+# the one-pass move is taken for a move that may throw, so a throw leaves the old block half
+# destroyed
+<<<
+        return std::is_nothrow_move_constructible_v<T>;
+===
+        return true;
 >>>
 
 # a throw while moving the old elements leaks the new one
