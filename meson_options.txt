@@ -13,3 +13,14 @@ option(
     value: true,
     description: 'build the fuzz targets with address and undefined behaviour sanitizers',
 )
+
+# The boost test (test/unit/custom_container_boost.cpp), found by its header. 'auto' builds it when
+# the header is there and skips it otherwise; the CI legs that install libboost-dev say 'enabled',
+# so a detection that stops finding it fails the leg instead of skipping the test (#395: it was
+# skipped on all but some runs of one leg for months).
+option(
+    'boost',
+    type: 'feature',
+    value: 'auto',
+    description: 'build the test against boost interprocess (header only)',
+)

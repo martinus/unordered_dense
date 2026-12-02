@@ -119,6 +119,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [The caller corpus: nine loops the way programs write them, one binary each, both compilers, in cache and past it, judged by each header's worst loop and not by a geomean; 5.2.0's worst was 3.3x under clang and 3.6x under gcc, the clang miss call of #310 brings clang's to 1.10, and under gcc nothing that removes the cliff is worth its price](#the-caller-corpus-nine-loops-the-way-programs-write-them-one-binary-each-both-compilers-in-cache-and-past-it-judged-by-each-headers-worst-loop-and-not-by-a-geomean-520s-worst-was-33x-under-clang-and-36x-under-gcc-the-clang-miss-call-of-310-brings-clangs-to-110-and-under-gcc-nothing-that-removes-the-cliff-is-worth-its-price) · 2026-09-27 · superseded
   - [The shape search: sixteen combinations of what the insert inlines, each judged by its worst ratio to the best combination anywhere measured, with the rule fixed before the results; it picks one shape for every compiler -- the home-group lookup inlined, the miss path and the walk past home called -- worst 1.11 under clang and 1.58 under gcc, where 5.2.0's everything-inlined reads 3.32 and 3.54](#the-shape-search-sixteen-combinations-of-what-the-insert-inlines-each-judged-by-its-worst-ratio-to-the-best-combination-anywhere-measured-with-the-rule-fixed-before-the-results-it-picks-one-shape-for-every-compiler----the-home-group-lookup-inlined-the-miss-path-and-the-walk-past-home-called----worst-111-under-clang-and-158-under-gcc-where-520s-everything-inlined-reads-332-and-354) · 2026-09-27 · kept
   - [`always_inline` on `place_element_at` re-measured on today's insert shape: clang's integer build 1.19-1.22x faster with it, gcc's unchanged, so it stays](#always_inline-on-place_element_at-re-measured-on-todays-insert-shape-clangs-integer-build-119-122x-faster-with-it-gccs-unchanged-so-it-stays) · 2026-10-02 · kept
+  - [`flatten` on `append_value` removed: it inlined the value's constructor, the container's growth and the allocator into every insert, which cost gcc 66 s to compile one `try_emplace` on a boost shared-memory `segmented_map` and 21 s on a `map<int, std::regex>`, for 3-6% fewer instructions on the scored inserts under gcc only](#flatten-on-append_value-removed-it-inlined-the-values-constructor-the-containers-growth-and-the-allocator-into-every-insert-which-cost-gcc-66-s-to-compile-one-try_emplace-on-a-boost-shared-memory-segmented_map-and-21-s-on-a-mapint-stdregex-for-3-6-fewer-instructions-on-the-scored-inserts-under-gcc-only) · 2026-12-02 · kept
 - [Erase and churn](#erase-and-churn)
   - [Three on the value vector, the one part nothing had touched, all keeping it dense](#three-on-the-value-vector-the-one-part-nothing-had-touched-all-keeping-it-dense) · 2026-09-05 · rejected
   - [Why a dense erase is not slow, and where it is](#why-a-dense-erase-is-not-slow-and-where-it-is) · 2026-09-06 · info
@@ -1834,9 +1835,9 @@ Same compiler, same flags, same source, so the same assembly. The machines are a
 
 These entries measure how much of an insert the compiler places in the caller's loop and how much sits behind a call. Clang's extra instructions per insert, against gcc and against boost, are the call boundary (prologue, epilogue, argument setup), not register allocation; PGO removes them, and no header attribute moves the boundary past the outermost un-annotated function. The current shape came from a fixed-rule search over sixteen combinations: the home-group lookup is inlined, the miss path and the walk past home are called, on every compiler. Any change to what an insert inlines is judged by the caller corpus's worst ratio, not by the score.
 
-**Where it stands** (as of 2026-09-27)
+**Where it stands** (as of 2026-12-02)
 
-- One shape for every compiler: `do_find_or_place` (the home-group lookup) inlined, `find_or_place_miss` and `find_or_place_far` called, `flatten` on `append_value`. Worst ratio 1.11 under clang and 1.58 under gcc, against 3.32 and 3.54 for 5.2.0's everything-inlined shape. A rule weighting real programs would pick 5.2.0's shape for gcc again ([The shape search](#the-shape-search-sixteen-combinations-of-what-the-insert-inlines-each-judged-by-its-worst-ratio-to-the-best-combination-anywhere-measured-with-the-rule-fixed-before-the-results-it-picks-one-shape-for-every-compiler----the-home-group-lookup-inlined-the-miss-path-and-the-walk-past-home-called----worst-111-under-clang-and-158-under-gcc-where-520s-everything-inlined-reads-332-and-354)).
+- One shape for every compiler: `do_find_or_place` (the home-group lookup) inlined, `find_or_place_miss` and `find_or_place_far` called, `flatten` on `append_value` (removed 2026-12-02: it cost gcc minutes to compile some value types and allocators, for 3-6% fewer instructions on the scored inserts under gcc only ([`flatten` on `append_value` removed](#flatten-on-append_value-removed-it-inlined-the-values-constructor-the-containers-growth-and-the-allocator-into-every-insert-which-cost-gcc-66-s-to-compile-one-try_emplace-on-a-boost-shared-memory-segmented_map-and-21-s-on-a-mapint-stdregex-for-3-6-fewer-instructions-on-the-scored-inserts-under-gcc-only))). Worst ratio 1.11 under clang and 1.58 under gcc, against 3.32 and 3.54 for 5.2.0's everything-inlined shape. A rule weighting real programs would pick 5.2.0's shape for gcc again ([The shape search](#the-shape-search-sixteen-combinations-of-what-the-insert-inlines-each-judged-by-its-worst-ratio-to-the-best-combination-anywhere-measured-with-the-rule-fixed-before-the-results-it-picks-one-shape-for-every-compiler----the-home-group-lookup-inlined-the-miss-path-and-the-walk-past-home-called----worst-111-under-clang-and-158-under-gcc-where-520s-everything-inlined-reads-332-and-354)).
 - A caller loop that stores and reloads a variable across a store with a cache-missing address, with a division before the next key, stops overlapping its misses on Zen 4: 380.7 against 48.1 cycles with no map at all. An inlined insert can push a caller into this trap ([udb3's `++h[key]` ran 70% slower under clang on 5.2.0 than on 5.1.0](#udb3s-hkey-ran-70-slower-under-clang-on-520-than-on-510-and-it-was-a-loop-variable-stored-and-reloaded-across-a-store-with-a-late-address-on-zen-4-that-with-a-division-on-the-way-to-the-next-key-stops-the-loop-overlapping-its-misses-5x-in-a-loop-with-no-map-at-all-the-part-of-the-insert-after-a-miss-is-called-again-under-clang)).
 - Judge an insert-shape change by the caller corpus's worst-ratio line per compiler, not by a geomean ([The caller corpus](#the-caller-corpus-nine-loops-the-way-programs-write-them-one-binary-each-both-compilers-in-cache-and-past-it-judged-by-each-headers-worst-loop-and-not-by-a-geomean-520s-worst-was-33x-under-clang-and-36x-under-gcc-the-clang-miss-call-of-310-brings-clangs-to-110-and-under-gcc-nothing-that-removes-the-cliff-is-worth-its-price)).
 - The clang hit was fixed by moving the hit out of the out-of-line function, not by reshaping that function: clang hit u64 72.0 -> 49.5 instructions (51.3 after V18a) ([`try_emplace` split at the home group: ](#try_emplace-split-at-the-home-group-the-hit-and-the-common-placement-inlined-into-the-caller-the-walk-past-home-behind-a-call-for-clang-only-and-every-scored-workload-at-or-under-mains-instruction-count-on-both-compilers)). Three source shapes and `flatten` on the caller's loop did not bring it down (`flatten` made it 77.0) ([`try_emplace` on a present key, attacked from the hit side](#try_emplace-on-a-present-key-attacked-from-the-hit-side-three-source-shapes-and-flatten-on-the-caller-and-clangs-count-does-not-come-down)).
@@ -2110,6 +2111,8 @@ Three supporting changes, each found by a variant that lost without it:
 V1-V9 fix the clang hit and pay for it in gcc's miss (V1 and V4: +40% cycles) or in clang's miss (+10-13% instructions). A call to the placement costs both compilers more than the prologue it saves. Every variant up to V12 left clang's miss above main.
 
 V13 tried to stop `flatten` pulling the vector's growth path into every insert site by testing `size() != capacity()` first. The extra compare costs gcc 19% cycles on the u64 miss, and the code was no smaller, so it was dropped.
+
+**Later (2026-12-02):** `flatten` is gone again. Besides the vector's growth it inlined the value's constructor and the allocator: 66 s of gcc for one `try_emplace` on a boost shared-memory `segmented_map`, 21 s and 5x the code on a `map<int, std::regex>`. Without it the scored gcc inserts run 3-6% more instructions, the caller corpus runs fewer, clang is unchanged ([`flatten` on `append_value` removed](#flatten-on-append_value-removed-it-inlined-the-values-constructor-the-containers-growth-and-the-allocator-into-every-insert-which-cost-gcc-66-s-to-compile-one-try_emplace-on-a-boost-shared-memory-segmented_map-and-21-s-on-a-mapint-stdregex-for-3-6-fewer-instructions-on-the-scored-inserts-under-gcc-only)).
 
 V14 is the first variant under main in six of the eight cells on instructions, because the placement no longer sits behind a call either. The other two are gcc's string hit, +1.9% on instructions and -5.5% on cycles, and gcc's string miss, +0.7% and -6.0% (corrected 2026-10-02: said "seven of the eight cells" and named only the string hit).
 
@@ -2406,6 +2409,8 @@ What the shipped shape gives up against the best shape on each metric:
 
 What it removes: the 3.3-3.6x cliff in `bump_mod` on both compilers, and udb3's 1.9x under clang. The `flatten` and walk switches move nothing by more than 0.02 in the grade under either compiler. They are kept where clang's grade put them: flatten on and the walk called. Under gcc the inlined walk reads 0.01 better, inside the noise (corrected 2026-10-02: said "as they were measured best").
 
+**Later (2026-12-02):** the `flatten` switch is off now, because of what it costs to compile, not what it measures: 66 s of gcc for one `try_emplace` on a boost shared-memory `segmented_map`, 21 s on a `map<int, std::regex>` ([`flatten` on `append_value` removed](#flatten-on-append_value-removed-it-inlined-the-values-constructor-the-containers-growth-and-the-allocator-into-every-insert-which-cost-gcc-66-s-to-compile-one-try_emplace-on-a-boost-shared-memory-segmented_map-and-21-s-on-a-mapint-stdregex-for-3-6-fewer-instructions-on-the-scored-inserts-under-gcc-only)).
+
 Per metric, where the switches go (cycles or ns, best to worst group):
 
 - udb3 under clang wants the miss called (41.8 against 60-81 inlined);
@@ -2433,6 +2438,43 @@ The attribute's evidence (14-20% slower one-map builds without it, see [The inse
 **Under clang the attribute is worth 19-22% of an integer build and 2-4% of a string build**, the same size as when it was first measured on `do_place_element`. **Under gcc it changes nothing for integer keys** (identical instruction counts: gcc inlines the function anyway) and 1.5-2.5% for strings. It stays.
 
 What this does not say: the scored suite, a ~90-TU binary whose inlining budget is exhausted, read the opposite sign when the attribute was removed from `do_place_element` on 2026-09-08 (1.7% faster without, clang; 3.9%, gcc). That trade is unchanged and was not re-measured here; the one-map translation unit is what a caller compiles.
+
+### `flatten` on `append_value` removed: it inlined the value's constructor, the container's growth and the allocator into every insert, which cost gcc 66 s to compile one `try_emplace` on a boost shared-memory `segmented_map` and 21 s on a `map<int, std::regex>`, for 3-6% fewer instructions on the scored inserts under gcc only
+
+*2026-12-02 · #395 · kept · Ryzen 9 7950X, clang 22 and gcc 16.2.1; one-map compile repros, `scripts/ab/solo.sh` + `scripts/ab/perwl.sh`, `scripts/ab/caller_corpus.sh`, `scripts/ab/segment_size.cpp` under `perf stat`. The machine was loaded (load average 50-60 on 32 threads) the whole time, so every speed number here is an instruction count; times and cycles were not trusted*
+
+**What was tried and what happened.** The `Linux Sanitizer (gcc, address+undefined)` leg took 1h56m on 2026-12-01: 1h44m of it compiling `test/unit/custom_container_boost.cpp`, 20 s running the tests. Under gcc, 99% of that compile was points-to analysis (`compute_may_aliases`), in the insert-path instantiations of `segmented_map<int, std::string, ..., boost::interprocess::allocator<..., managed_shared_memory::segment_manager>>`. The test file compiles in 9.6 s at 7ac1e3a and in 184 s at de1a9e3, the commit that put `always_inline` + `flatten` on `append_value` ([`try_emplace` split at the home group](#try_emplace-split-at-the-home-group-the-hit-and-the-common-placement-inlined-into-the-caller-the-walk-past-home-behind-a-call-for-clang-only-and-every-scored-workload-at-or-under-mains-instruction-count-on-both-compilers)); it shipped in 5.2.0. `flatten` inlines everything `emplace_back` reaches, recursively, down to whatever is `noinline` or not visible: the value's constructor, the container's growth path, the allocator.
+
+**Compile cost of one call**, gcc `-O2`, ccache off, CPU seconds:
+
+| | with `flatten` (main) | without |
+|---|---|---|
+| `segmented_map` on boost's shared-memory allocator, one `try_emplace` | 66.4 s | 1.8 s |
+| `map<int, std::regex>`, one `try_emplace` | 21.2 s, 462 KB of code | 2.7 s, 91 KB |
+| `map<int, std::function<int(int)>>`, `map<std::string, std::vector<std::string>>`, `map<int, std::map<std::string, std::vector<int>>>`, `map<uint64_t, size_t>` | 0.6-0.8 s | within 20% of that |
+| all of `custom_container_boost.cpp`, `-O2 -g` | > 900 s wall (killed) | 6.9 s |
+| the same, ASan+UBSan (the CI leg) | 1h44m on CI | 18.1 s |
+
+**The scored suite, without `flatten` against main** (`perwl.sh`, candidate/baseline, instructions per operation, above 1.00 is more). Clang: 1.0000 on all fifteen workloads, so `flatten` never changed clang's code there. Gcc:
+
+| gcc | `uint64_t, size_t` | `std::string, size_t` | `uint64_t, big_value` |
+|---|---|---|---|
+| build from empty | 1.0638 | 1.0482 | 1.0562 |
+| churn at a fixed size | 1.0352 | 1.0289 | 1.0340 |
+| random insert erase | 1.0323 | 1.0183 | 1.0342 |
+| iterate, find | 1.0005-1.0006 | 1.0002-1.0016 | 1.0005 |
+
+Gcc's cycles per operation, one loaded run, read 1.08-1.12 on the three builds and 1.02-1.04 on churn and insert-erase.
+
+**The caller corpus** (`caller_corpus.sh -r 1 origin/main <header>`, one binary per loop, instructions per operation, 65536 and 4194304 entries alike). Clang is identical in all nine loops. Gcc, main -> without `flatten`: `build` 175.2 -> 167.4, `churn_mod` 134.7 -> 128.2, `udb3_del` 155.6 -> 147.8, `udb3_insert` 85.6 -> 83.8, `string_hit` 109.4 -> 108.4, the other four unchanged. Worst cycle ratio 1.04 without `flatten`, 1.07 for main (loaded, one round).
+
+**`segmented_vector::increase_capacity()` `noinline`**, measured together with the removal: `segment_size.cpp` at 4096-byte segments, three key types, 50000 and 1000000, under `perf stat -e instructions:u`, two rounds (identical to four decimals). Clang 1.0000 everywhere. Gcc 0.960-1.003: the integer and big-value builds 0.960-0.973, churn 0.971-0.978, the string map 1.000-1.003.
+
+**Why CI showed it only sometimes.** meson's `dependency('boost')` reports found only when some compiled `libboost_*` library is installed, and `libboost-dev` is headers only. On 2026-12-01 every Linux leg but the gcc sanitizer one printed `Boost for cpp found: NO`, so the boost test compiled to an empty file there, and that leg found boost on some runner images and not on others: the same commit took 1, 2, 11 and 107 minutes. `test/meson.build` now looks for the header (`compiler.has_header('boost/interprocess/managed_shared_memory.hpp', dependencies: opt_boost)`), behind a `boost` feature option that every CI leg installing `libboost-dev` sets to `enabled`, so a detection that stops finding it fails the leg instead of skipping the test.
+
+What this says: `flatten` cannot be bounded from inside the library, because the code it pulls in belongs to the caller (the `std::regex` cost is the value's constructor, which runs on the fast path), and keeping it for a list of known types makes a user's compile time depend on whether the library happens to know their type. What it bought is gcc-only and lives in a translation unit that has run out of gcc's inlining budget, the situation #321 measured. With one map per translation unit gcc runs fewer instructions without it.
+
+What it does not say: what the 3-6% instructions cost in time on an idle machine. The #321 measurement (V10 against V11) read a 45% slower gcc integer build in the scored binary without `flatten`, on the insert shape of 2026-09-26; today's cycles, on a loaded machine, read 8-12%. Re-time `solo.sh -c g++` when the machine is idle. The `append_value` wrapper stays `always_inline`: calling `emplace_back` directly from `place_element_at` changed clang's code for a `map<std::string, std::vector<std::string>>`, where it called `emplace_back` out of line instead of inlining it.
 
 ## Erase and churn
 
@@ -5356,7 +5398,7 @@ The long form of the tooling rules that `CLAUDE.md` compresses, titled "Tooling,
 
 **Where it stands** (as of 2026-09-07)
 
-- Every header change must pass `./builddir/clang_release/test/udm-test`. Every leg of `main.yml`'s main matrix reproduces with `meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++<matrix cpp_std, default 17> <matrix setup_args> && meson test -C builddir --print-errorlogs <matrix test_args>` ("CI").
+- Every header change must pass `./builddir/clang_release/test/udm-test`. Every leg of `main.yml`'s main matrix reproduces with `meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++<matrix cpp_std, default 17> [-Dboost=enabled if the leg installs libboost-dev] <matrix setup_args> && meson test -C builddir --print-errorlogs <matrix test_args>` ("CI").
 - `scripts/mutate/mutate.py` puts a named bug back (`--replace`, `--bugs`, `--reverse`) or sweeps (`--diff`, `--lines`, `--operators`); one mutant is ~100 CPU-seconds. `mutate_core.py` is vendored byte-identically into nanobench and oans: change it here, run `scripts/test_mutate.py`, copy, update all three `.sha256` ([The tool is two files](#mutation-testing)).
 - One stale block makes the tool refuse a whole bug file: five stale blocks left none of the other 41 in `invariants.txt` checked. Re-run 2026-09-27 (#314) after the blocks went stale again: `invariants.txt` 49 mutants, 41 caught by a test, 5 hung, 1 oom, 2 compiler, none survived; `erase-path.txt` 6 mutants, 5 caught, 1 hung. Check the verdict, not just that a block applies ([Mutation triage after the bound](#mutation-triage-after-the-bound)).
 - `fuzz_group_index` is the only fuzz target that reaches the index's structure; with the probe bound removed it re-finds, within seconds, the unbounded miss (found in review) that survived the other targets and 767 unit tests. Keep its `cb8d5c38...` input, which coverage minimization drops. The committed corpus goes *second* ("Fuzzing").
@@ -5526,7 +5568,7 @@ cp -r corpus-cmin corpus-min && ./builddir/fuzz/test/fuzz_api -merge=1 corpus-mi
 `.github/workflows/main.yml` builds every leg the same way, so any leg reproduces locally:
 
 ```sh
-meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++<matrix cpp_std, default 17> <matrix setup_args>
+meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++<matrix cpp_std, default 17> [-Dboost=enabled if the leg installs libboost-dev] <matrix setup_args>
 meson test -C builddir --print-errorlogs <matrix test_args>
 ```
 
