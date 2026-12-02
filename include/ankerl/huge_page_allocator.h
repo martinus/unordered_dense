@@ -26,7 +26,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#ifndef ANKERL_UNORDERED_DENSE_HUGE_PAGE_ALLOCATOR_H
+// The guard is named after the library, not after the file's path as llvm-header-guard wants.
+#ifndef ANKERL_UNORDERED_DENSE_HUGE_PAGE_ALLOCATOR_H // NOLINT(llvm-header-guard)
 #define ANKERL_UNORDERED_DENSE_HUGE_PAGE_ALLOCATOR_H
 
 // A separate header rather than a section of unordered_dense.h, because it needs <sys/mman.h>.
@@ -197,11 +198,11 @@ private:
             ::munmap(raw, head);
         }
         if (tail != 0) {
-            ::munmap(reinterpret_cast<void*>(aligned + len),
-                     tail); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+            ::munmap(reinterpret_cast<void*>(aligned + len), tail);
         }
-        auto* block =
-            reinterpret_cast<void*>(aligned); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+        auto* block = reinterpret_cast<void*>(aligned);
         ::madvise(block, len, MADV_HUGEPAGE);
         return block;
     }
