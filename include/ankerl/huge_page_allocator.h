@@ -79,8 +79,8 @@ inline namespace ANKERL_UNORDERED_DENSE_NAMESPACE {
 // from glibc, which `madvise`s the *heap* so that neighbouring small blocks share an extent
 // (`GLIBC_TUNABLES=glibc.malloc.hugetlb=1`, glibc 2.35 and later) -- an allocator that owns only its
 // own blocks has no neighbour to share with. So this pays off once the blocks themselves are 2 MB:
-// an index of about 370000 entries and up, a `std::vector` of values from 2 MB / sizeof(value_type)
-// entries and up. Below that, the environment route is the one that works, and the "Huge Pages"
+// an index from about 210000 entries (32768 groups of 88 bytes, 2.9 MB), a `std::vector` of values
+// from 2 MB / sizeof(value_type) entries and up. Below that, the environment route is the one that works, and the "Huge Pages"
 // section of https://github.com/martinus/unordered_dense/blob/main/doc/usage.md says so.
 //
 // What it costs. Every block is rounded up to 2 MB, and under `MADV_HUGEPAGE` touching one byte of

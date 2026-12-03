@@ -1035,7 +1035,7 @@ struct require_avalanching : Hash {
 // exactly, and 32 of an 80 byte value rather than 51 -- 2560 bytes. `segmented_map` takes this as a
 // trailing parameter, which is worth setting when the rounding is what decides whether a segment
 // reaches an allocator's threshold: a "2 MB" segment is one whole huge page for a 16 byte pair and
-// 1.28 MB for a 40 byte one -- and when the values own heap memory: small segments land between the
+// 1.31 MB for a 40 byte one -- and when the values own heap memory: small segments land between the
 // values' own allocations, and iterating a map of strings at 4M entries is 3.3x `map` with 4096
 // byte segments and 1.24x with 256 KB. Kept small because a non-empty map holds a whole segment
 // (#350; notes/index-design.md, "segment size").
@@ -2269,8 +2269,8 @@ private:
 
     // the index ///////////////////////////////////////////////////////////////
     //
-    // Sixteen one-byte fingerprints per group, compared at once, a second array with the value
-    // index of every slot, quadratic probing over groups, and eight overflow counters per group
+    // Sixteen one-byte fingerprints per group, compared at once, each slot's value index in the
+    // same 88 byte block, quadratic probing over groups, and eight overflow counters per group
     // that an insert increments in every full group it passes and an erase decrements again. A
     // probe stops at the first group whose counter for this hash is zero, since no entry with
     // those bits ever went past it. There are no tombstones, so no rehash is ever needed to
@@ -2280,7 +2280,7 @@ private:
     // was full sits in a later group and stays there even after the home group empties again, so a
     // table that has churned probes a little further than one built from the same contents: at
     // load 0.76, measured, 1.14 groups per hit against 1.03 and 1.27 per miss against 1.05. It
-    // plateaus after about a dozen turnovers rather than growing, which is the difference from a
+    // plateaus after about four turnovers rather than growing, which is the difference from a
     // design that leaves tombstones behind. An erase cannot know where the element it frees would
     // have gone had the table been built from what is left; what does take the drift back is the
     // element itself, the next time a writing operation finds it: see move_home below.
