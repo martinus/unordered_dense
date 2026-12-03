@@ -86,9 +86,7 @@ While waiting for an answer, work the next subject. Never block the loop on a qu
 
 ## 4. Build or measure
 
-- Read the CLAUDE.md sections for what you touch before editing: Build/test/lint, the CI legs to
-  reproduce locally. Before mutating or fuzzing, load the `mutation-fuzzing` skill. For a
-  measurement, load the `benchmarking` skill.
+- Read CLAUDE.md's Build/test/lint and its CI legs to reproduce locally before editing.
 - Behaviour change: a regression test, proven by a semantic mutation that makes it fail
   (`scripts/mutate/mutate.py --diff` or a manual mutation). Read the doctest summary line
   (`test cases: N | N passed`), not the exit colour; a `-tc=` filter that matched nothing passes.
@@ -105,10 +103,7 @@ While waiting for an answer, work the next subject. Never block the loop on a qu
 
 ## 5. Record it in the same PR
 
-- Every measured result, kept or rejected, becomes a notes entry at the end of its topic section,
-  in the format `notes/index-design.md` "Adding an entry" gives. Update that section's
-  **Where it stands**, add `**Later (date):**` to the older entry it changes, then run
-  `scripts/lint/lint-notes.py --fix`.
+- The notes entry, as CLAUDE.md's Workflow says; update the section's **Where it stands** too.
 - A closed question goes into `.claude/skills/benchmarking/already-measured.md`, in the existing
   bullet for that subject. `grep -n <symbol>` that file first; a second bullet on one subject is
   drift.
@@ -133,7 +128,7 @@ While waiting for an answer, work the next subject. Never block the loop on a qu
 ```sh
 git push -u origin <branch>
 gh pr create --base main --head <branch> --title "..." --body-file <file>   # no attribution footer
-.claude/skills/issues/watch_ci.sh N                   # run_in_background; waits on the current head's runs; exit 2: a fork awaits approval
+.claude/skills/issues/watch_ci.sh N                   # run_in_background; waits on the current head's runs, re-runs legs no runner acquired; exit 2: a fork awaits approval
 gh pr checks N                                        # every leg reads pass (count: CLAUDE.md): merge
 gh run view <run-id> --log-failed | tail -80          # a red leg: diagnose, fix, push, watch again
 gh pr merge N --rebase --delete-branch=false

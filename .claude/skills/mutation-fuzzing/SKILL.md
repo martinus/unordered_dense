@@ -17,8 +17,9 @@ scripts/mutate/mutate.py --bugs scripts/mutate/bugs/erase-path.txt
 scripts/mutate/mutate.py --lines 1278-1290 --dry-run   # size a run; one mutant ≈ 100 CPU-s
 ```
 - Verdicts: `caught` is the number to move; `compiler` means the question was never asked.
-- **A stale block in a `bugs/` file makes the tool refuse the whole file** — re-run after every
-  rename; a rename silently disabled 46 blocks once. `<<< additive` when a replacement contains its
+- **A stale block in a `bugs/` file makes the tool refuse the whole file** — a rename silently
+  disabled 46 blocks once, and #400 all of `mapped-view.txt`. `scripts/lint/lint-mutate-bugs.py`
+  (in `all.py`, so in CI) fails on one; fix the block in the PR that changed the code. `<<< additive` when a replacement contains its
   original. Re-run surprises with `--meson-arg=-Db_sanitize=address,undefined` (a one-past read
   survives without it).
 - `mutate_core.py` is vendored byte-identically into nanobench and oans: change here, run

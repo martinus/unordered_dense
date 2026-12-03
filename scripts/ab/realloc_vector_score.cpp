@@ -5,15 +5,23 @@
 //   for v in 0 1; do clang++ -O3 -DNDEBUG -std=c++20 -w -DUDM_NO_ABSL -DUDM_RV=$v -I$R/include -I$R/test \
 //       $R/scripts/ab/realloc_vector_score.cpp nanobench.o -o rv_score$v; done
 //   perf stat -e instructions:u ./rv_score1 <u64|str|big> <insert_erase|iterate|build|churn|find_50>
+//   taskset -c 2 ./rv_score1 <map> <workload> time      # in-process time, see below
 //
 // nanobench.o: a TU with ANKERL_NANOBENCH_IMPLEMENT that includes third-party/nanobench.h. Each run
 // prints the workload's checksum, so two variants can be checked against each other.
+//
+// `time`: one call, then max(7, 0.3 s / that call) more, and the median call in ms. A process runs
+// iterate and build in 2-7 ms, which perf stat cannot time against its own start-up; alternate the
+// two binaries over several rounds (notes/index-design.md, "realloc_vector timed on its final code").
 #include <ankerl/realloc_vector.h>
 #include <bench/workloads.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace ud = ankerl::unordered_dense;
 
@@ -50,22 +58,45 @@ auto run(char const* w) -> std::size_t {
     std::exit(2);
 }
 
+auto run_map(std::string const& t, char const* w) -> std::size_t {
+    if (t == "u64") {
+        return run<map_t<std::uint64_t, std::size_t>>(w);
+    }
+    if (t == "str") {
+        return run<map_t<std::string, std::size_t>>(w);
+    }
+    if (t == "big") {
+        return run<map_t<std::uint64_t, workloads::big_value>>(w);
+    }
+    std::fprintf(stderr, "unknown map %s\n", t.c_str());
+    std::exit(1);
+}
+
 auto main(int argc, char** argv) -> int {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <u64|str|big> <insert_erase|iterate|build|churn|find_50>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <u64|str|big> <insert_erase|iterate|build|churn|find_50> [time]\n", argv[0]);
         return 1;
     }
     auto const t = std::string(argv[1]);
-    auto r = std::size_t{0};
-    if (t == "u64") {
-        r = run<map_t<std::uint64_t, std::size_t>>(argv[2]);
-    } else if (t == "str") {
-        r = run<map_t<std::string, std::size_t>>(argv[2]);
-    } else if (t == "big") {
-        r = run<map_t<std::uint64_t, workloads::big_value>>(argv[2]);
-    } else {
-        return 1;
+    if (argc < 4 || std::strcmp(argv[3], "time") != 0) {
+        std::printf("%zu\n", run_map(t, argv[2]));
+        return 0;
     }
-    std::printf("%zu\n", r);
+    using clock = std::chrono::steady_clock;
+    auto const t0 = clock::now();
+    auto const checksum = run_map(t, argv[2]);
+    auto const first = std::chrono::duration<double>(clock::now() - t0).count();
+    auto const reps = std::max(7, static_cast<int>(0.3 / first));
+    auto ms = std::vector<double>();
+    for (int i = 0; i < reps; ++i) {
+        auto const a = clock::now();
+        if (run_map(t, argv[2]) != checksum) {
+            std::fprintf(stderr, "checksum changed between calls\n");
+            return 1;
+        }
+        ms.push_back(std::chrono::duration<double, std::milli>(clock::now() - a).count());
+    }
+    std::sort(ms.begin(), ms.end());
+    std::printf("%s %s %.4f ms median of %d, checksum %zu\n", argv[1], argv[2], ms[ms.size() / 2], reps, checksum);
     return 0;
 }

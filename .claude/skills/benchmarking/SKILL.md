@@ -27,6 +27,9 @@ their own (#388: a range erase prototype read up to 81x, on code the score never
 ## Running a measurement
 
 - No builds or other heavy work while a benchmark runs. Pin with `AB_CORE=2`.
+- **`scripts/ab/quiet.sh` before and after a timed run**, both outputs kept with the numbers. It
+  reads top's current frame (`ps` %CPU is a lifetime average) and lists `systemd-run` jobs: one
+  ended mid-run on 2026-12-03 and cost a 17-minute rerun. Under load, take counts only.
 - `AB_BUILD` on `/home/martinus/gra/<name>`, never `/tmp` (tmpfs; a full `/tmp` wedges every shell
   command). Delete the directory once the numbers are in the notes.
 - **Long runs: one background call, no polling.** Start it with `run_in_background`, `tee` its
@@ -120,6 +123,12 @@ THP-`always` runner scores 2.6–3.6% above a `madvise` one for no reason in the
   hot function, found via `perf record`, not a scratch TU's.
 - **Profile before disassembling.** #268's only real find had a 0.2% ceiling readable from one
   `perf record`; the audit spent a day reaching it. grep "sweep run over find and churn".
+- **The function holding a timed loop is `noinline` in every variant.** `realloc_vector.cpp`'s
+  `build_one` was inlined by gcc into the timing lambda for two variants and not for the third,
+  whose extra `reserve` made it larger; only that one got the insert's miss path inlined, and it
+  read as a ceiling 12% ahead (0.723 against 0.824 at 4M) that was gone once all three were
+  `noinline` (#391). The tell: one compiler shows a gap the other does not, at equal instructions
+  and unequal cycles; compare `perf record`'s symbol lists across the variants. grep "harness bug".
 - **The paired harness gets the sign wrong on anything that changes inlining** (both headers in one
   TU exhaust the budget): removing an `always_inline` read 0.979 paired and 1.017 solo. grep "solo".
 - **A benchmark that picks its variant inside the timed loop measures the dispatch** (14.11 vs 13.43

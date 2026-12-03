@@ -1162,5 +1162,16 @@ Three rounds of all 16 binaries at 250000, 1M and 4M take ~8 minutes, one round 
 
 `scripts/ab/realloc_vector_score.cpp` runs one of the score's five workloads on a map whose values
 are in a `std::vector` (`-DUDM_RV=0`) or a `realloc_vector` (`-DUDM_RV=1`), one workload per process
-for `perf stat`; the build line is in its header. The numbers are in `notes/index-design.md`,
-"`realloc_vector`'s growth is at the reserved ceiling".
+for `perf stat`; the build line is in its header. A third argument `time` times the workload
+in-process instead (the median of max(7, 0.3 s / one call) calls, with the checksum checked on each):
+iterate and build take 2-7 ms per process, too short to time from outside. Alternate the two
+binaries over several rounds, pinned. The numbers are in `notes/index-design.md`,
+"`realloc_vector`'s growth is at the reserved ceiling" and "`realloc_vector` timed on its final code".
+
+## Is the machine quiet enough to time something
+
+    scripts/ab/quiet.sh
+
+The load, every process above 5% of a core in top's current frame (`ps` %CPU is a lifetime
+average), and the running `systemd-run` jobs; exit 1 when a process uses more than half a core. Run
+it before and after a timed run and keep both outputs with the numbers.
