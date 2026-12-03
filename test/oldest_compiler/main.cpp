@@ -14,22 +14,21 @@
 namespace ud = ankerl::unordered_dense;
 
 template class ud::detail::
-    table<int, int, ud::hash<int>, std::equal_to<int>, std::allocator<std::pair<int, int>>, ud::bucket_type::group, false>;
+    table<int, int, ud::hash<int>, std::equal_to<int>, std::allocator<std::pair<int, int>>, ud::bucket_type::group>;
 template class ud::detail::table<std::string,
                                  int,
                                  ud::hash<std::string>,
                                  std::equal_to<std::string>,
                                  std::allocator<std::pair<std::string, int>>,
-                                 ud::bucket_type::group_big,
-                                 false>;
+                                 ud::bucket_type::group_big>;
 template class ud::detail::
-    table<int, void, ud::hash<int>, std::equal_to<int>, std::allocator<int>, ud::bucket_type::group, true>;
+    table<int, void, ud::hash<int>, std::equal_to<int>, ud::segmented_vector<int>, ud::bucket_type::group>;
 // realloc_vector.h, an opt-in header: its container for a relocatable pair and for a string, which
 // take the two growth paths, and a map on it
 template class ud::realloc_vector<std::pair<int, int>>;
 template class ud::realloc_vector<std::string>;
 template class ud::detail::
-    table<int, int, ud::hash<int>, std::equal_to<int>, ud::realloc_vector<std::pair<int, int>>, ud::bucket_type::group, false>;
+    table<int, int, ud::hash<int>, std::equal_to<int>, ud::realloc_vector<std::pair<int, int>>, ud::bucket_type::group>;
 
 auto main() -> int {
     // keys past 192 bytes take the long path of hash_bytes

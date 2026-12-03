@@ -688,14 +688,14 @@ private:
 template <class U>
 struct is_trivially_relocatable<realloc_vector<U>> : std::true_type {};
 
-// A map and a set whose values are in a realloc_vector, so that opting in is one name rather than
-// five template arguments. There is no segmented twin -- a segmented map never moves its values --
-// and no allocator slot, since the container cannot use one.
+// A map and a set whose values are in a realloc_vector: `map` with that container in the container
+// slot, the way segmented_map is one with a segmented_vector. There is no segmented twin -- a
+// segmented map never moves its values -- and no allocator slot, since the container cannot use one.
 template <class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
-using realloc_map = detail::table<Key, T, Hash, KeyEqual, realloc_vector<std::pair<Key, T>>, Bucket, false>;
+using realloc_map = map<Key, T, Hash, KeyEqual, realloc_vector<std::pair<Key, T>>, Bucket>;
 
 template <class Key, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
-using realloc_set = detail::table<Key, void, Hash, KeyEqual, realloc_vector<Key>, Bucket, false>;
+using realloc_set = set<Key, Hash, KeyEqual, realloc_vector<Key>, Bucket>;
 
 } // namespace ANKERL_UNORDERED_DENSE_NAMESPACE
 } // namespace ankerl::unordered_dense

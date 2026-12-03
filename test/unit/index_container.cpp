@@ -242,8 +242,7 @@ using ic_blob_table = ud::detail::table<std::uint64_t,
                                         ud::hash<std::uint64_t>,
                                         std::equal_to<std::uint64_t>,
                                         ic_offset_values<ic_pair>,
-                                        Bucket,
-                                        false>;
+                                        Bucket>;
 
 template <typename Bucket>
 using ic_owning_table = ud::detail::table<std::uint64_t,
@@ -251,8 +250,7 @@ using ic_owning_table = ud::detail::table<std::uint64_t,
                                           ud::hash<std::uint64_t>,
                                           std::equal_to<std::uint64_t>,
                                           ic_vector_values<ic_pair>,
-                                          Bucket,
-                                          false>;
+                                          Bucket>;
 
 template <typename Bucket>
 using ic_source_map = ud::

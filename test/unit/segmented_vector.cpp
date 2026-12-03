@@ -562,24 +562,26 @@ TEST_CASE("segmented_vector_free_swap_forwards_to_the_member") {
     }
 }
 
-// The segment size the alias takes, against the things it must not disturb: the default names the
-// type it always named, and a caller who brought their own container keeps it. Passing both a
-// container and a size is a static_assert, which is why only the legal spelling appears here.
+// The segment size the alias takes, against the things it must not disturb: the default is a map
+// with a default segmented_vector in the container slot (#399), and a caller who brought their own
+// container keeps it. Passing both a container and a size is a static_assert, which is why only the
+// legal spelling appears here.
 TEST_CASE("segmented_map_segment_size_reaches_the_container_and_defaults_unchanged") {
     namespace udm = ankerl::unordered_dense;
     using pair_t = std::pair<int, int>;
 
-    static_assert(
-        std::is_same_v<
-            udm::segmented_map<int, int>,
-            udm::detail::
-                table<int, int, udm::hash<int>, std::equal_to<int>, std::allocator<pair_t>, udm::bucket_type::group, true>>,
-        "the default spelling has to stay the type it has always been");
+    static_assert(std::is_same_v<udm::segmented_map<int, int>,
+                                 udm::detail::table<int,
+                                                    int,
+                                                    udm::hash<int>,
+                                                    std::equal_to<int>,
+                                                    udm::segmented_vector<pair_t, std::allocator<pair_t>>,
+                                                    udm::bucket_type::group>>);
     static_assert(
         std::is_same_v<
             udm::segmented_set<int>,
             udm::detail::
-                table<int, void, udm::hash<int>, std::equal_to<int>, std::allocator<int>, udm::bucket_type::group, true>>);
+                table<int, void, udm::hash<int>, std::equal_to<int>, udm::segmented_vector<int>, udm::bucket_type::group>>);
 
     // The size reaches the container, for every alias that takes one -- each is a hand-written
     // parameter list that could have dropped or misordered it.

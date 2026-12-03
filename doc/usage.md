@@ -540,8 +540,9 @@ The members:
   does not. Both reject an index of the wrong shape or alignment. A view is read only: an insert,
   an erase, `clear()`, `rehash()`, `reserve()`, `max_load_factor(float)`, `swap()` and assignment
   do not compile. It is copyable, two pointers each.
-- `view()` is a `map_view` of a map's own arrays, sharing its bytes, for a map whose values are one
-  array (not a segmented one). `map(map_view const&)` goes back, copying both arrays and checking
+- `view()` is a `map_view` of a map's own arrays, sharing its bytes, for a map whose value container
+  has a `data()` that points at its values in one array: `map` and `realloc_map`, not
+  `segmented_map` or a map on `std::deque`. `map(map_view const&)` goes back, copying both arrays and checking
   the index whatever trust the view was built with.
 - `verify(verify_level::spot)` and `verify(verify_level::full)` check the index against the hasher
   (below). Both work on views.
@@ -823,7 +824,15 @@ types.
 
 ## `segmented_map` and `segmented_set`
 
-`ankerl::unordered_dense` provides a custom container implementation that has lower memory requirements than the default `std::vector`. Memory is not contiguous, but it can allocate segments without having to reallocate and move all the elements. In summary, this leads to
+`ankerl::unordered_dense` provides a custom container implementation, `segmented_vector`, that has lower memory requirements than the default `std::vector`. Memory is not contiguous, but it can allocate segments without having to reallocate and move all the elements. `segmented_map` and `segmented_set` put it in the container slot, the way [`realloc_map`](#realloc_map-and-realloc_set) puts a `realloc_vector` there. They are plain `map` and `set`, and these name the same type:
+
+```cpp
+using map_t = ankerl::unordered_dense::segmented_map<uint64_t, uint64_t>;
+using same_t = ankerl::unordered_dense::map<uint64_t, uint64_t, ankerl::unordered_dense::hash<uint64_t>, std::equal_to<uint64_t>,
+                                            ankerl::unordered_dense::segmented_vector<std::pair<uint64_t, uint64_t>>>;
+```
+
+The alias takes an allocator where `map` takes one, builds the `segmented_vector` on it, and takes the segment size after the bucket. A container given in the allocator slot is used as it is. Compared with `map`, this leads to
 
 * Much smoother memory usage of the values, which increases continuously.
 * No high peak memory usage from the values.
@@ -873,7 +882,9 @@ using map_t = ankerl::unordered_dense::segmented_map<std::string, std::size_t, a
 
 `include/ankerl/realloc_vector.h` is an optional header with a value container that grows its
 block with `realloc`, instead of allocating a new block, moving the values over and freeing the old
-one. `realloc_map` and `realloc_set` put it in the container slot:
+one. `realloc_map` and `realloc_set` put it in the container slot, the way `segmented_map` puts a
+`segmented_vector` there; `realloc_map<K, V>` is `map<K, V, hash<K>, std::equal_to<K>,
+realloc_vector<std::pair<K, V>>>`:
 
 ```cpp
 #include <ankerl/realloc_vector.h>
