@@ -38,6 +38,8 @@ STYLE = """
     .sent{fill:url(#hatch);stroke:#9ca3af;stroke-width:1.2}
     .arrow{stroke:#0f766e;stroke-width:1.6;fill:none;marker-end:url(#head)}
     .thin{stroke:#9ca3af;stroke-width:1;fill:none}
+    .cell.hl{stroke:#0f766e;stroke-width:2.6}
+    .box{fill:#f6f8fa;stroke:#9ca3af;stroke-width:1.2}
 """
 
 DEFS = """
@@ -73,7 +75,7 @@ def svg(height, body, width=W):
                  '    @media (prefers-color-scheme: dark){\n'
                  '      .surface{fill:#0d1117}\n'
                  '      .muted{fill:#9ca3af}.lbl{fill:#e6edf3}.hd{fill:#f0f6fc}\n'
-                 '      .cell{stroke:#8b949e}.thin{stroke:#6e7681}\n'
+                 '      .cell{stroke:#8b949e}.thin{stroke:#6e7681}.box{fill:#161b22;stroke:#6e7681}\n'
                  '    }\n')
         rect = f'  <rect class="surface" width="{width}" height="{height}"/>\n'
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
@@ -430,6 +432,138 @@ def group_block():
     return svg(y + ROW + 44, b)
 
 
+def index_structure():
+    """unordered_dense 5.x for doc/design.md: one lookup through the hash, the index and one block.
+
+    Wider than the post's figures, because the steps of the lookup are written next to the rows
+    they happen in. The block's three parts are drawn inside one box, opened up from the index,
+    and the values sit in a second box: two allocations, and the arrow from one to the other is
+    the only connection. The data is one consistent example: twelve slots in use, one of them the
+    fingerprint being looked up, and value indices that point into a vector longer than shown.
+    """
+    w = 940
+    cw = 34                          # one slot, one byte cell
+    x0, x1 = LEFT, LEFT + 16 * cw    # the diagram's column
+    bx0, bx1 = 16, x1 + 14           # the boxes, row labels included
+    nx = bx1 + 18                    # where the notes start
+    fps = ["9C", "", "41", "E3", "07", "", "B3", "5A", "", "22", "C6", "8E", "", "6D", "F1", ""]
+    idx = [17, None, 3, 41, 8, None, 26, 4, None, 12, 33, 0, None, 21, 9, None]
+    cnt = [0, 1, 0, 0, 0, 2, 0, 0]
+    hit = 7
+
+    def label(y, s):
+        return text(x0 - 12, y + 20, s, "muted", "end")
+
+    def notes(y, lines, cls="lbl"):
+        return "".join(text(nx, y + 14 + 16 * i, ln, cls) for i, ln in enumerate(lines))
+
+    def small(x, y, s, anchor="middle"):
+        return text(x, y, s, "muted", anchor).replace('class="muted"', 'class="muted" font-size="10"')
+
+    def box(y0, y1, title, title_y=None):
+        return (f'  <rect x="{bx0}" y="{y0}" width="{bx1 - bx0}" height="{y1 - y0}" rx="8" class="box"/>\n'
+                + text(bx0 + 12, title_y or y0 + 19, title, "hd"))
+
+    def cells(y, values, cls, h=ROW):
+        out = ""
+        for i, v in enumerate(values):
+            empty = v is None or v == ""
+            c = "sent" if empty else cls
+            if i == hit and values is not cnt:
+                c += " hl"
+            out += f'  <rect x="{x0 + i * cw}" y="{y}" width="{cw}" height="{h}" class="cell {c}"/>\n'
+            if not empty:
+                out += (f'  <text x="{x0 + i * cw + cw / 2:.0f}" y="{y + h / 2 + 4:.0f}" class="mono" '
+                        f'text-anchor="middle">{esc(str(v))}</text>\n')
+        return out
+
+    def heads(y, n, fmt=str):
+        return "".join(small(x0 + i * cw + cw / 2, y, fmt(i)) for i in range(n))
+
+    b = text(20, 24, "unordered_dense: the index, one block of it, and one lookup", "hd")
+
+    # the hash: top bits pick the group, the low byte is the fingerprint
+    y = 58
+    top_w, low_w = 5 * cw, 2 * cw
+    b += label(y - 4, "hash(key)")
+    b += f'  <rect x="{x0}" y="{y}" width="{top_w}" height="22" class="cell payload"/>\n'
+    b += f'  <rect x="{x0 + top_w}" y="{y}" width="{16 * cw - top_w - low_w}" height="22" class="cell"/>\n'
+    b += f'  <rect x="{x1 - low_w}" y="{y}" width="{low_w}" height="22" class="cell fp"/>\n'
+    b += text(x0 + top_w / 2, y + 15, "top bits: group 3", "mono", "middle")
+    b += text(x1 - low_w / 2, y + 15, "5A", "mono", "middle")
+    b += brace(x0, x1, y - 2, "the whole hash: 64 bits", up=True)
+    b += notes(y - 4, ["1. The top bits pick the group,", "the low byte is the fingerprint."])
+
+    # the index: one array of blocks
+    yi = 120
+    bw = 16 * cw / 10
+    b += label(yi, "index")
+    for i, s in enumerate(["0", "1", "2", "3", "4", "5", "6", "7", "...", "n-1"]):
+        if s == "...":
+            b += text(x0 + i * bw + bw / 2, yi + 19, s, "lbl", "middle")
+            continue
+        c = "fp hl" if i == 3 else "payload"
+        b += f'  <rect x="{x0 + i * bw:.1f}" y="{yi}" width="{bw:.1f}" height="{ROW}" class="cell {c}"/>\n'
+        b += text(x0 + i * bw + bw / 2, yi + 19, s, "mono", "middle")
+    b += (f'  <path d="M{x0 + top_w / 2},{y + 22} C{x0 + top_w / 2},{y + 40} {x0 + 3.5 * bw:.0f},{yi - 22} '
+          f'{x0 + 3.5 * bw:.0f},{yi - 3}" class="arrow"/>\n')
+    b += notes(yi, ["One array of 88 byte blocks,", "one block per group of 16 slots."], "muted")
+
+    # block 3, opened up from the index: everything about its sixteen slots, in one box
+    yb = 190
+    b += (f'  <path d="M{x0 + 3 * bw:.1f},{yi + ROW} L{bx0 + 8},{yb}" class="thin"/>\n'
+          f'  <path d="M{x0 + 4 * bw:.1f},{yi + ROW} L{bx1 - 8},{yb}" class="thin"/>\n')
+    yr = yb + 56
+    yf = yr + 80
+    yc = yf + 70
+    yv = yc + 70
+    ybe = yv + ROW + 18
+    b += box(yb, ybe, "block 3: one 88 byte block, all of it about the same 16 slots")
+    scale = 16 * cw / 88
+    for name, off, n in (("16 fingerprints", 0, 16), ("8 counters", 16, 8), ("16 value indices", 24, 64)):
+        b += small(x0 + (off + n / 2) * scale, yr - 4, name)
+    b += byte_ruler(x0, yr, [("", "fp", 16), ("", "ovf", 8), ("", "idx", 64)], width=16 * cw)
+    b += label(yr - 6, "in bytes")
+    b += notes(yr - 4, ["The block, to scale."], "muted")
+
+    b += heads(yf - 6, 16, lambda i: f"{i}")
+    b += label(yf, "fingerprints")
+    b += cells(yf, fps, "fp")
+    b += notes(yf - 6, ["2. 5A is compared with all 16", "fingerprints in one instruction.",
+                        "Slot 7 matches. Hatched is empty."])
+
+    b += heads(yc - 6, 8, lambda i: f"&7={i}")
+    b += label(yc, "counters")
+    b += cells(yc, cnt, "ovf")
+    b += notes(yc - 6, ["On a miss, counter 5A & 7 = 2", "decides: 0 means the key is not",
+                        "there, else try the next group."], "muted")
+
+    b += heads(yv - 6, 16, lambda i: f"{i}")
+    b += label(yv, "value indices")
+    b += cells(yv, idx, "idx")
+    b += notes(yv - 6, ["3. Slot 7 says the element is", "values[4]. A uint32_t per slot."])
+
+    # the values: a separate allocation, reached only through a value index
+    # (its title goes under the row, so the arrow comes in without crossing it)
+    yvb = ybe + 44
+    ya = yvb + 16
+    yve = ya + ROW + 34
+    b += box(yvb, yve, "values: a separate std::vector<std::pair<Key, T>>, in insertion order",
+             title_y=yve - 11)
+    b += label(ya, "values")
+    for i, s in enumerate([str(i) for i in range(15)] + ["..."]):
+        if s == "...":
+            b += text(x0 + i * cw + cw / 2, ya + 19, s, "lbl", "middle")
+            continue
+        c = "payload hl" if i == 4 else "payload"
+        b += f'  <rect x="{x0 + i * cw}" y="{ya}" width="{cw}" height="{ROW}" class="cell {c}"/>\n'
+        b += text(x0 + i * cw + cw / 2, ya + 19, s, "mono", "middle")
+    sx, dx = x0 + hit * cw + cw / 2, x0 + 4 * cw + cw / 2
+    b += (f'  <path d="M{sx},{yv + ROW} C{sx},{yv + ROW + 40} {dx},{ya - 50} {dx},{ya - 3}" '
+          f'class="arrow"/>\n')
+    b += notes(ya - 6, ["4. Compare the key in values[4].", "Equal means found."])
+    return svg(yve + 20, b, width=w)
+
 def verstable_word():
     """Verstable: a chain in sixteen bits."""
     b = text(20, 24, "Verstable: two metadata bytes per bucket, used as sixteen bits", "hd")
@@ -637,6 +771,7 @@ FIGURES = {
     "indivi-metagroup": indivi_metagroup,
     "wmap-window": wmap_window,
     "group-block": group_block,
+    "index-structure": index_structure,
     "verstable-word": verstable_word,
     "ihtab-group": ihtab_group,
     "families": families,

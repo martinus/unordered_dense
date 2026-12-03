@@ -7,7 +7,6 @@ way. This page is about the rest: the hash, the API a vector of values makes pos
 shapes `ankerl::unordered_dense::map` and `set` can be asked to take. The index itself is in
 [Design](design.md).
 
-- [Modules](#modules)
 - [Hash](#hash)
   - [Simple Hash](#simple-hash)
   - [High Quality Hash](#high-quality-hash)
@@ -19,57 +18,33 @@ shapes `ankerl::unordered_dense::map` and `set` can be asked to take. The index 
   - [Requiring an Avalanching Hash](#requiring-an-avalanching-hash)
 - [Container API](#container-api)
   - [`auto replace_key(iterator it, K&& new_key) -> std::pair<iterator, bool>`](#auto-replace_keyiterator-it-k-new_key---stdpairiterator-bool)
-  - [`auto extract() && -> value_container_type`](#auto-extract---value_container_type)
+  - [`auto extract() && -> value_container_type`](#auto-extract----value_container_type)
   - [`extract()` Single Elements](#extract-single-elements)
   - [`[[nodiscard]] auto values() const noexcept -> value_container_type const&`](#nodiscard-auto-values-const-noexcept---value_container_type-const)
   - [`[[nodiscard]] auto index_bytes() const noexcept -> std::size_t`](#nodiscard-auto-index_bytes-const-noexcept---stdsize_t)
+  - [`void clear(clear_mode mode)`](#void-clearclear_mode-mode)
   - [`auto replace(value_container_type&& container)`](#auto-replacevalue_container_type-container)
   - [`auto hash_for(K const& key) const -> precomputed_hash`](#auto-hash_fork-const-key-const---precomputed_hash)
   - [`auto visit(FwdIt first, FwdIt last, F f) -> size_t`](#auto-visitfwdit-first-fwdit-last-f-f---size_t)
   - [`void merge(map& source)`](#void-mergemap-source)
-- [Loading a map from its values and its index](#loading-a-map-from-its-values-and-its-index)
-  - [Mapping a file: `mapped_view.h`](#mapping-a-file-mapped_viewh)
-  - [What the check covers and what only `verify()` covers](#what-the-check-covers-and-what-only-verify-covers)
-  - [What is portable](#what-is-portable)
-  - [A custom index container](#a-custom-index-container)
 - [Taking the duplicates out of a vector](#taking-the-duplicates-out-of-a-vector)
 - [`std::erase_if`, and the version macros](#stderase_if-and-the-version-macros)
 - [Custom Container Types](#custom-container-types)
 - [`segmented_map` and `segmented_set`](#segmented_map-and-segmented_set)
 - [`realloc_map` and `realloc_set`](#realloc_map-and-realloc_set)
+- [Huge Pages](#huge-pages)
+  - [Sizing a segment for a huge page](#sizing-a-segment-for-a-huge-page)
 - [Custom Bucket Types](#custom-bucket-types)
   - [`ankerl::unordered_dense::bucket_type::group`](#ankerlunordered_densebucket_typegroup)
   - [`ankerl::unordered_dense::bucket_type::group_big`](#ankerlunordered_densebucket_typegroup_big)
+- [Loading a map from its values and its index](#loading-a-map-from-its-values-and-its-index)
+  - [What the check covers and what only `verify()` covers](#what-the-check-covers-and-what-only-verify-covers)
+  - [What is portable](#what-is-portable)
+  - [A custom index container](#a-custom-index-container)
+  - [Mapping a file: `mapped_view.h`](#mapping-a-file-mapped_viewh)
+- [Modules](#modules)
 - [Disabling the Vector Probe](#disabling-the-vector-probe)
 - [LLDB Data Formatters](#lldb-data-formatters)
-- [Huge Pages](#huge-pages)
-  - [Sizing a segment for a huge page](#sizing-a-segment-for-a-huge-page)
-
-## Modules
-
-`ankerl::unordered_dense` supports c++20 modules. Simply compile `src/ankerl.unordered_dense.cpp` and use the resulting module, e.g. like so:
-
-```sh
-clang++ -std=c++20 -I include --precompile -x c++-module src/ankerl.unordered_dense.cpp
-clang++ -std=c++20 -c ankerl.unordered_dense.pcm
-```
-
-To use the module, e.g. in `module_test.cpp`, use 
-
-```cpp
-import ankerl.unordered_dense;
-```
-
-and compile with e.g.
-
-```sh
-clang++ -std=c++20 -fprebuilt-module-path=. ankerl.unordered_dense.o module_test.cpp -o main
-```
-
-A simple demo script can be found in `test/modules`.
-
-The module compares fingerprints without SSE2, see [Disabling the Vector Probe](#disabling-the-vector-probe). If you
-wrap the header in a module of your own and build it with gcc, you need to do the same.
 
 ## Hash
 
@@ -81,7 +56,7 @@ using is_avalanching = void;
 
 This is the case for the specializations `bool`, `char`, `signed char`, `unsigned char`, `char8_t`, `char16_t`, `char32_t`, `wchar_t`, `short`, `unsigned short`, `int`, `unsigned int`, `long`, `long long`, `unsigned long`, `unsigned long long`, `T*`, `std::unique_ptr<T>`, `std::shared_ptr<T>`, `enum`, `std::basic_string<C>`, `std::basic_string_view<C>`, `std::pair<A, B>`, and `std::tuple<Args...>`.
 
-Hashes that do not contain this marker are assumed to be of low quality and receive an additional mixing step inside the map/set implementation. The marker can also be spelled `using is_avalanching = std::true_type;`, and given for a hash you cannot edit -- see [Marking a Hash Avalanching From Outside](#marking-a-hash-avalanching-from-outside).
+Hashes that do not contain this marker are assumed to be of low quality and receive an additional mixing step inside the map/set implementation. For other spellings, and for a hash you cannot edit, see [Marking a Hash Avalanching From Outside](#marking-a-hash-avalanching-from-outside).
 
 ### Simple Hash
 
@@ -176,7 +151,7 @@ For more information see the examples in `test/unit/transparent.cpp`.
 
 When an implementation for `std::hash` of a custom type is available, it is automatically used and assumed to be of low quality (thus `std::hash` is used, but an additional mixing step is performed).
 
-If your `std::hash` specialization is a high quality one, say so there and it is taken at its word -- the extra mixing is then skipped, exactly as for a hash written in `ankerl::unordered_dense`. The fallback asks `hash_is_avalanching` like everything else, so either spelling of the marker works, and a `std::hash` you cannot edit can be named from outside ([Marking a Hash Avalanching From Outside](#marking-a-hash-avalanching-from-outside)):
+If your `std::hash` specialization is a high quality one, say so there and it is taken at its word - the extra mixing is then skipped, exactly as for a hash written in `ankerl::unordered_dense`. The fallback asks `hash_is_avalanching` like everything else, so either spelling of the marker works, and a `std::hash` you cannot edit can be named from outside ([Marking a Hash Avalanching From Outside](#marking-a-hash-avalanching-from-outside)):
 
 ```cpp
 template <>
@@ -217,12 +192,12 @@ struct custom_hash_unique_object_representation {
 };
 ```
 
-If the key is computed field by field right before the lookup, which is common for coordinates, how the bytes are read matters more than the hash itself. A read that spans two of the stores that just wrote the key has to wait until both are written to the cache, and that holds up the lookup's cache misses. Since #311, `hash_bytes` reads a key whose size is a compile-time multiple of 4 between 8 and 16 bytes as 4-byte words under gcc and clang, which avoids that; the value is the same as before. Measured with a 12-byte key of three `int32_t`, written field by field and then looked up, cycles per lookup on a Ryzen 9 7950X:
+If the key is computed field by field right before the lookup, which is common for coordinates, how the bytes are read matters more than the hash itself. A read that spans two of the stores that just wrote the key has to wait until both are written to the cache, and that holds up the lookup's cache misses. Since 5.3.0 ([#311](https://github.com/martinus/unordered_dense/issues/311)), `hash_bytes` reads a key whose size is a compile-time multiple of 4 between 8 and 16 bytes as 4-byte words under gcc and clang, which avoids that; the value is the same as before. Measured with a 12-byte key of three `int32_t`, written field by field and then looked up, cycles per lookup on a Ryzen 9 7950X:
 
 | | clang 22 | gcc 16 |
 |---|---|---|
 | before, two 8-byte reads | 146 | 146 |
-| since #311 | 39 | 40 |
+| since 5.3.0 | 39 | 40 |
 | hashing the fields as values instead | 36 | 36 |
 
 The word reads cost about 1.4 cycles more per hash for a key that was already in memory. Other compilers, other sizes, and keys with fields narrower than 4 bytes still take the 8-byte reads. For those, hashing the fields as values avoids the problem entirely, e.g.:
@@ -243,7 +218,7 @@ template <>
 struct ankerl::unordered_dense::hash_is_avalanching<their::good_hash> : std::true_type {};
 ```
 
-The extra mixing is now skipped for `their::good_hash` everywhere, without touching it. The specialization also works the other way -- `std::false_type` makes the map mix a hash's output whatever the hash claims about itself, which is the escape hatch for one that promises more than it delivers.
+The extra mixing is now skipped for `their::good_hash` everywhere, without touching it. The specialization also works the other way - `std::false_type` makes the map mix a hash's output whatever the hash claims about itself, which is the escape hatch for one that promises more than it delivers.
 
 This is deliberately the same name, the same two ways of answering, and the same meaning as [`boost::hash_is_avalanching`](https://www.boost.org/doc/libs/latest/libs/unordered/doc/html/unordered/reference/hash_traits.html), so a hash annotated for Boost.Unordered is read correctly here and the other way around. The member may therefore also be written as a compile time bool, which is the spelling Boost's documentation asks for:
 
@@ -252,20 +227,20 @@ using is_avalanching = std::true_type;   // same as `= void`
 using is_avalanching = std::false_type;  // says the opposite
 ```
 
-Boost calls `= void` deprecated; here it stays the ordinary spelling, since it is what this library has always documented and what every hash in the header uses. Writing anything else there -- a stray `int`, say -- is a compile error rather than a silent yes or no.
+Boost calls `= void` deprecated; here it stays the ordinary spelling, since it is what this library has always documented and what every hash in the header uses. Writing anything else there - a stray `int`, say - is a compile error rather than a silent yes or no.
 
 ### Requiring an Avalanching Hash
 
-In a codebase where every hash is meant to be a high quality one, forgetting to say so is the easy mistake, and nothing complains -- the map just quietly mixes. Wrap the hash to make it a build error instead:
+In a codebase where every hash is meant to be a high quality one, forgetting to say so is the easy mistake, and nothing complains - the map just quietly mixes. Wrap the hash to make it a build error instead:
 
 ```cpp
 template <class Key, class T>
 using my_map = ankerl::unordered_dense::map<Key, T, ankerl::unordered_dense::require_avalanching<my_hash<Key>>>;
 ```
 
-The requirement is written into the alias rather than next to the hash, so it is part of what `my_map` *is*, and survives `my_hash` being reimplemented without its marker -- which a `static_assert` next to the hash does not. (It does not follow a map that is given a different hash outright: `map<K, V, other_hash>` names no requirement, so there is none.) It accepts a hash marked either way, by its own member typedef or by a `hash_is_avalanching` specialization.
+The requirement is written into the alias rather than next to the hash, so it is part of what `my_map` *is*, and survives `my_hash` being reimplemented without its marker - which a `static_assert` next to the hash does not. (It does not follow a map that is given a different hash outright: `map<K, V, other_hash>` names no requirement, so there is none.) It accepts a hash marked either way, by its own member typedef or by a `hash_is_avalanching` specialization.
 
-The hash must not be `final`, since the wrapper derives from it -- for one that is, specialize `hash_is_avalanching` instead. A stateful hash goes in either braced or by value: `require_avalanching<my_hash>{my_hash{seed}}`.
+The hash must not be `final`, since the wrapper derives from it. For one that is, specialize `hash_is_avalanching` instead. A stateful hash goes in either braced or by value: `require_avalanching<my_hash<Key>>{my_hash<Key>{seed}}`.
 
 ## Container API
 
@@ -321,12 +296,9 @@ auto total = map.index_bytes() + map.values().capacity() * sizeof(decltype(map):
 The index is 5.5 bytes per slot with `bucket_type::group` and 9.5 with `bucket_type::group_big`, so
 a table at the maximum load factor of 0.8 spends about 6.9 bytes of index per element.
 
-Do not compute this as `bucket_count() * sizeof(bucket_type)`. That was the index in 4.x, where
-there was one bucket per slot, and it is not one here: a bucket is a group of sixteen slots,
-`bucket_type` is only the 24 bytes of a group that the probe compares, and the sixteen value indices
-sit in the same block without being part of the type. The product reads 24 bytes per slot for both
-bucket types, and it still compiles, so nothing tells you. See
-[upgrading from 4.x](upgrading-to-5.md).
+Do not compute this as `bucket_count() * sizeof(bucket_type)`. That was the index in 4.x, and here
+it still compiles but reads 24 bytes per slot for both bucket types. See
+[upgrading from 4.x](upgrading-to-5.md#6-you-sized-the-index-with-bucket_count--sizeofbucket_type).
 
 ### `void clear(clear_mode mode)`
 
@@ -373,7 +345,7 @@ auto const status_hash = map.hash_for("status");
 auto it = map.find("status", status_hash);
 ```
 
-The key is still needed -- a lookup that finds a matching fingerprint still has to compare keys to know it found the right one. What is skipped is the hashing, so the longer the key the more there is to gain (`bench_precomputed_hash`, 10000 entries, half hits and half misses, clang 22 on a Ryzen 9 7950X, median of three runs):
+The key is still needed - a lookup that finds a matching fingerprint still has to compare keys to know it found the right one. What is skipped is the hashing, so the longer the key the more there is to gain (`bench_precomputed_hash`, 10000 entries, half hits and half misses, clang 22 on a Ryzen 9 7950X, median of three runs):
 
 | key length | `find(key)` | `find(key, hash)` | |
 | ---------: | ----------: | ----------------: | ---: |
@@ -381,16 +353,16 @@ The key is still needed -- a lookup that finds a matching fingerprint still has 
 | 32 bytes | 4.7 ns | 3.8 ns | 1.3x |
 | 200 bytes | 14.9 ns | 6.3 ns | 2.4x |
 
-`precomputed_hash` is a distinct type rather than a plain integer, because the number a lookup wants is *not* what `hash_function()` returns -- the table finalizes that further -- and an integer parameter would happily accept the wrong one. An integer does not convert to it; the value inside stays reachable, so a hash can be stored or moved around freely.
+`precomputed_hash` is a distinct type rather than a plain integer, because the number a lookup wants is *not* what `hash_function()` returns - the table finalizes that further - and an integer parameter would happily accept the wrong one. An integer does not convert to it; the value inside stays reachable, so a hash can be stored or moved around freely.
 
-A hash belongs to the hasher, not to the table it came from. It stays valid across insertions, erasures, `rehash()` and moves, and every table using the same hasher takes it -- so one hash can serve a map and a set together:
+A hash belongs to the hasher, not to the table it came from. It stays valid across insertions, erasures, `rehash()` and moves, and every table using the same hasher takes it - so one hash can serve a map and a set together:
 
 ```cpp
 auto set = ankerl::unordered_dense::set<std::string>();
 auto found = set.find("status", status_hash); // the hash from the map above
 ```
 
-What it does not survive is the key changing. Looking up a key with the hash of a different key does not throw or crash -- it just quietly reports the key as not present.
+What it does not survive is the key changing. Looking up a key with the hash of a different key does not throw or crash - it just quietly reports the key as not present.
 
 Heterogeneous lookup works as usual when the hash and equality are transparent, and the hash may be taken from one key type and used with another:
 
@@ -401,7 +373,7 @@ auto const h = tmap.hash_for(std::string_view("status"));
 auto it = tmap.find("status"s, h);
 ```
 
-Only lookups take a precomputed hash, and insertion never will: a lookup given the wrong hash merely misses, while an insertion given one files the element under a probe chain it is not on, losing it for good and letting a second copy of the same key in beside it. Erase is left out for a duller reason -- it hashes the moved element as well as the key, so precomputing the key's hash would save it only half its hashing.
+Only lookups take a precomputed hash, and insertion never will: a lookup given the wrong hash merely misses, while an insertion given one files the element under a probe chain it is not on, losing it for good and letting a second copy of the same key in beside it. Erase is left out for a duller reason - it hashes the moved element as well as the key, so precomputing the key's hash would save it only half its hashing.
 
 ### `auto visit(FwdIt first, FwdIt last, F f) -> size_t`
 
@@ -463,10 +435,9 @@ That is a property of loops and memory parallelism rather than of this map, and 
 the two effects. `visit` is what is left on top once the loop is already shaped that way, and the two
 together take that 4 million entry lookup from 50.3 ns to 25.5, which is **1.97x**.
 
-
 ### `void merge(map& source)`
 
-This is the standard container's `merge`, with the guarantees a container without nodes can give. Every element of `source` whose key is not here already moves over, and the rest stay behind. An element whose key is already here is **not** overwritten -- the value already in this map wins, as with `insert` and `try_emplace`. `source` may hash and compare differently; the keys that move are re-hashed with this map's hasher. Both an lvalue and an rvalue `source` are accepted, and an rvalue one is still only emptied of what moved.
+This is the standard container's `merge`, with the guarantees a container without nodes can give. Every element of `source` whose key is not here already moves over, and the rest stay behind. An element whose key is already here is **not** overwritten - the value already in this map wins, as with `insert` and `try_emplace`. `source` may hash and compare differently; the keys that move are re-hashed with this map's hasher. Both an lvalue and an rvalue `source` are accepted, and an rvalue one is still only emptied of what moved.
 
 ```cpp
 auto a = ankerl::unordered_dense::map<std::string, int>{{"x", 1}, {"y", 2}};
@@ -481,22 +452,306 @@ Two things differ from `std::unordered_map::merge`, and both follow from the ele
 * **Iterators and references into either container are invalidated.** A node-based merge splices nodes, so references to the elements that move stay valid. Here an element that moves is move-constructed into the destination's vector, which may reallocate.
 * **The source's order changes.** Every element taken out of the middle of it leaves a gap that the elements behind it close. `erase()` already reorders for the same reason.
 
-`a.merge(a)` has no effect. If an operation throws -- a hash, a key comparison, or an element's move -- both containers are left valid and usable, `source` keeps everything not yet taken, and the one element that was being moved at the time may be lost.
+`a.merge(a)` has no effect. If an operation throws - a hash, a key comparison, or an element's move - both containers are left valid and usable, `source` keeps everything not yet taken, and the one element that was being moved at the time may be lost.
 
 `merge` is worth using over the loop it replaces: about **2x** when the two maps mostly do not overlap, which is what a merge is usually for.
+
+## Taking the duplicates out of a vector
+
+A `std::vector<std::string>` with repeats in it, and you want each string once. A dense set keeps
+its elements in exactly such a vector, so it can take the caller's, drop the duplicates in place,
+and hand it back:
+
+```cpp
+auto unique(std::vector<std::string>&& v) -> std::vector<std::string> {
+    auto set = ankerl::unordered_dense::set<std::string>();
+    set.replace(std::move(v));        // the set's storage is now the caller's vector
+    return std::move(set).extract();  // and the caller gets it back
+}
+```
+
+No string is copied and none is allocated. The only allocation in the whole function is the index.
+
+Building the set from the range is the other way, with a `std::make_move_iterator` pair so that the
+strings move rather than being copied:
+
+```cpp
+auto unique_by_insertion(std::vector<std::string>&& v) -> std::vector<std::string> {
+    auto set = ankerl::unordered_dense::set<std::string>(std::make_move_iterator(v.begin()),
+                                                         std::make_move_iterator(v.end()));
+    return std::move(set).extract();  // the set's own vector, handed over rather than copied
+}
+```
+
+Moving is safe here because the range insert probes before it constructs anything: a key already
+present is skipped with the element never touched, so only the kept ones leave `v`. It is worth 1.4x
+to 1.7x for keys of 8 to 135 bytes and 1.9x to 2.4x for keys of 200 bytes and up, since below the
+small string buffer a move is a copy.
+
+Nanoseconds per element of the input, `scripts/ab/unique.cpp`, clang 22 on a Ryzen 9 7950X, keys 8
+to 135 bytes skewed short, median of 31 rounds or more, every version releasing the input inside the
+clock. No duplicates:
+
+| ns per input element | 1000 | 10000 | 100000 | 1000000 |
+|---|---:|---:|---:|---:|
+| `replace()` + `extract()` | **4.97** | **6.48** | **8.62** | **9.73** |
+| range constructor + `extract()` | 14.82 | 23.68 | 23.57 | 49.83 |
+| `std::sort` + `std::unique` | 44.90 | 115.12 | 146.80 | 222.62 |
+
+Neither of the first two copies a string. What separates them is that `replace()` is handed a vector
+that is already the right size, where the range constructor doubles its own.
+
+**Use `replace()` when most of the input survives and the vector is yours to consume**, which is
+2.7x to 5.1x with no duplicates in it. Duplicates narrow that, and at a million elements they turn it
+over: 9.73 / 61.57 / 43.84 ns against the range constructor's 49.83 / 54.36 / 28.60 at none, half and
+nine tenths. Below a hundred thousand `replace()` is still ahead at half. Why, and the `uint64_t`
+control that splits it into the dedup walk and the string destructor, is in
+[notes/index-design.md](../notes/index-design.md).
+
+Both of these need a dense set. One that is not dense cannot hand its storage over at all, since its
+elements are `const`, so every unique string is copied out of it on the way back:
+`boost::unordered_flat_set` filled and copied into a fresh vector costs 10x to 27x the `replace()`
+version here.
+
+## `std::erase_if`, and the version macros
+
+`std::erase_if` is specialized for the map and the set, so the C++20 spelling for erasing by a
+predicate works and erases in one pass rather than one lookup per element:
+
+```cpp
+auto erased = std::erase_if(map, [](auto const& kv) { return kv.second < 0; });
+```
+
+The header's version is three macros, which is what to test against when a feature here is newer
+than the copy someone else has:
+
+```cpp
+#if ANKERL_UNORDERED_DENSE_VERSION_MAJOR >= 5
+// visit() and merge() exist; hash_for() is older
+#endif
+```
+
+They are `ANKERL_UNORDERED_DENSE_VERSION_MAJOR`, `_MINOR` and `_PATCH`, and they are also what the
+inline namespace is built from, so two versions of this header in one binary do not silently share
+types.
+
+## Custom Container Types
+
+`unordered_dense` accepts a custom allocator, but you can also specify a custom container for that template argument. That way it is possible to replace the internally used `std::vector` with e.g. `std::deque` or any other container like `boost::interprocess::vector`. This supports fancy pointers (e.g. [offset_ptr](https://www.boost.org/doc/libs/1_80_0/doc/html/interprocess/offset_ptr.html)), so the container can be used with e.g. shared memory provided by `boost::interprocess`.
+
+## `segmented_map` and `segmented_set`
+
+`ankerl::unordered_dense` provides a custom container implementation, `segmented_vector`, that has lower memory requirements than the default `std::vector`. Memory is not contiguous, but it can allocate segments without having to reallocate and move all the elements. `segmented_map` and `segmented_set` put it in the container slot, the way [`realloc_map`](#realloc_map-and-realloc_set) puts a `realloc_vector` there. They are plain `map` and `set`, and these name the same type:
+
+```cpp
+using map_t = ankerl::unordered_dense::segmented_map<uint64_t, uint64_t>;
+using same_t = ankerl::unordered_dense::map<uint64_t, uint64_t, ankerl::unordered_dense::hash<uint64_t>, std::equal_to<uint64_t>,
+                                            ankerl::unordered_dense::segmented_vector<std::pair<uint64_t, uint64_t>>>;
+```
+
+The alias takes an allocator where `map` takes one, builds the `segmented_vector` on it, and takes the segment size after the bucket. A container given in the allocator slot is used as it is. Compared with `map`, this leads to
+
+* Much smoother memory usage of the values, which increases continuously.
+* No high peak memory usage from the values.
+* Faster insertion because elements never need to be moved to newly allocated blocks
+* Slightly slower indexing compared to `std::vector` because an additional indirection is needed.
+
+Here is what each of four maps holds while 10 million `uint64_t -> uint64_t` pairs are inserted into it, with `ankerl::unordered_dense` 5.2.0:
+![allocated memory](allocated_memory.png)
+
+| inserting 10M pairs | held at the end | peak while filling |
+|---|---|---|
+| `ankerl::unordered_dense::map` | 361 MB | 495 MB |
+| `ankerl::unordered_dense::segmented_map` | **253 MB** | **253 MB** |
+| `boost::unordered_flat_map` | 268 MB | 403 MB |
+| `absl::flat_hash_map` | 285 MB | 428 MB |
+
+Every flat and dense map in that chart has the same sawtooth, and for the same reason: growing means allocating the new array before releasing the old one, so the transient is what a caller has to have room for even though nothing ever reports it. `ankerl::unordered_dense::map` has the tallest one, because a dense map grows a vector of values as well as an index.
+
+`segmented_map` is the line without a sawtooth. Its values live in fixed-size segments, so growing adds a segment instead of copying everything into a bigger block, and the memory it holds only ever goes up. The one step still visible in that line is the index doubling, which segmenting does not remove - but it happens while the values are still small, so on this run it never rises above where the map ends up, and the peak and the steady state are the same number.
+
+The index is one plain contiguous array either way. Since 5.0.0 it is no longer segmented, so growing it still allocates the new one beside the old.
+
+Each line runs to the end of its own fill and then drops to zero, which is that map being destroyed - for the dense maps in two steps, the index and then the values. So where a line falls off is how long that map took to fill: 0.38 s for boost, 0.39 s for `segmented_map`, 0.44 s for abseil and 0.49 s for `map` on this machine. Do not read that as a build benchmark, though. This chart deliberately does not raise glibc's mmap threshold the way the benchmark suite does, so every large block here is faulted in from the kernel a page at a time, and it is measuring memory rather than speed.
+
+The chart is drawn by `scripts/ab/alloc_timeline.sh -u v5.2.0`, which counts *every* allocation the process makes by replacing global `operator new` - an allocator handed to a container sees only what that container asks for through it - charges each one what the allocator really gave away (`malloc_usable_size` plus glibc's chunk header, so the rounding up is counted rather than guessed at), and takes a `std::chrono::steady_clock` reading at each change. The runtimes on the x axis are from one machine and one run; the byte counts are exact.
+
+How much the remaining index spike matters depends on the size of your value. The index is 5.5 bytes per slot, so while it doubles it holds about 16.5 bytes per old slot. The table doubles at a load of 0.8, so that is about 20.6 bytes per element, against `sizeof(value_type)` bytes per element for the values. For `map<uint64_t, uint64_t>` the spike is a bit more than the 16 bytes of value storage, for a `set<uint64_t>` it is 2.6x the values, and for a map with a large value it is a rounding error. If you need the index to grow smoothly as well, `reserve()` up front avoids the doubling entirely, which is worth doing for a large map whatever container it uses.
+
+The size of a segment is a template parameter, and it defaults to 4096 bytes, which is small. A map
+that is going on huge pages wants it set: see [Sizing a segment for a huge page](#sizing-a-segment-for-a-huge-page).
+
+A map whose values own heap memory wants it set too. A `segmented_map<std::string, size_t>` with
+4096 byte segments iterates 3.3x slower than `map` at 4M entries, because its 2560 byte segments
+are allocated between the strings' own buffers and every one of them starts the walk cold; with
+256 KB segments it is 1.24x, with 16 MB 1.06x, and lookups, churn and memory do not change. For
+values without heap memory the segment size makes no difference to iteration. The default stays
+small because a non-empty segmented map holds at least one whole segment:
+
+```cpp
+// 256 KB segments for a map of strings
+using map_t = ankerl::unordered_dense::segmented_map<std::string, std::size_t, ankerl::unordered_dense::hash<std::string>,
+                                                     std::equal_to<std::string>, std::allocator<std::pair<std::string, std::size_t>>,
+                                                     ankerl::unordered_dense::bucket_type::group, 256 * 1024>;
+```
+
+## `realloc_map` and `realloc_set`
+
+`include/ankerl/realloc_vector.h` is an optional header with a value container that grows its
+block with `realloc`, instead of allocating a new block, moving the values over and freeing the old
+one. `realloc_map` and `realloc_set` put it in the container slot, the way `segmented_map` puts a
+`segmented_vector` there; `realloc_map<K, V>` is `map<K, V, hash<K>, std::equal_to<K>,
+realloc_vector<std::pair<K, V>>>`:
+
+```cpp
+#include <ankerl/realloc_vector.h>
+
+using map_t = ankerl::unordered_dense::realloc_map<uint64_t, uint64_t>;
+```
+
+It only changes how the values grow, so it is worth something for a map that is built up without
+`reserve()`. With glibc, a block past the mmap threshold grows by `mremap`, which moves the pages
+instead of copying the values into freshly faulted ones, and a smaller block often grows in place.
+Build + destroy time against the same map on `std::vector`, below 1 is faster (Ryzen 9 7950X,
+clang 23, glibc with its default malloc settings, each an average over an octave of sizes; gcc 16
+reads within 0.03 of each):
+
+| entries | 16 byte pair | 72 byte pair |
+|---|---|---|
+| 250000 | 0.97 | **0.41** |
+| 1M | 0.92 | **0.54** |
+| 4M | 0.82 | **0.61** |
+| 16M | 0.85 | **0.65** |
+
+From 4M entries (1M for the 72 byte pairs) that is within a few percent of reserving the values in
+advance; `segmented_map`, which never moves its values, builds 16 byte pairs faster below 4M. Peak
+memory goes down to 0.76-0.83, because the old and the new block do not have to exist at the same
+time. Lookups and iteration run the same code as on a `std::vector`: the values are as contiguous
+and the container keeps the same three pointers, so the score's find and iterate workloads run
+within 0.998-1.001 of the instructions and within 1% of the time under clang and gcc.
+
+* **Only a relocatable type is grown with `realloc`.** `ankerl::unordered_dense::is_trivially_relocatable<T>`
+  is true for a trivial move constructor and a trivial destructor. That includes `std::pair` of
+  such types, which `std::is_trivially_copyable` does not, because its assignment operators are
+  user-provided and relocation never assigns. The standard only promises byte copies for trivially
+  copyable types, so for a pair this is formally outside it; boost's flat map and folly's
+  `fbvector` make the same assumption. Any other type grows the way `std::vector` grows, with
+  `move_if_noexcept`, and `std::string` is one of them. A `realloc_vector` is relocatable itself.
+* **Specialize the trait for a type of your own** that does not point into itself and whose move
+  plus destructor amount to a byte copy, one holding a `std::unique_ptr` say. The pair a
+  `realloc_map` stores is then relocatable too:
+
+  ```cpp
+  struct handle {
+      std::unique_ptr<int> p;
+  };
+
+  template <>
+  struct ankerl::unordered_dense::is_trivially_relocatable<handle> : std::true_type {};
+
+  auto map = ankerl::unordered_dense::realloc_map<uint64_t, handle>(); // grows by realloc
+  ```
+
+  Declaring it for a type that points into itself is undefined behaviour that shows up: libstdc++'s
+  `std::string` with a short string is one.
+* **It has no allocator.** The allocator interface cannot grow a block in place, so the container
+  calls `malloc`, `realloc` and `free` itself, and the values cannot be put on `pmr::`, on
+  `huge_page_allocator`, or on a replaced global `operator new`. The index is not the values: it
+  still allocates through `std::allocator`, which is why `allocator_type` is that. For huge pages, ask glibc's `malloc` instead:
+  `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` took a build of 4M 16 byte pairs from 390000 page faults
+  to 25000 (the time was not measured).
+* **`values()` and `extract()` return a `realloc_vector`**, not a `std::vector`. It has the parts
+  of `std::vector` the map uses (`data()`, `size()`, `reserve()`, `emplace_back()`, `pop_back()`,
+  `assign()`, iterators, `shrink_to_fit()`), and the same exception guarantees.
+* **Measured with glibc on Linux only.** It is correct with any `malloc`, but jemalloc, mimalloc
+  and Windows implement `realloc` in their own ways, and what it is worth there is not known.
+
+`scripts/ab/realloc_vector.sh` measures it, and the numbers are in `notes/index-design.md`.
+
+## Huge Pages
+
+A lookup touches two or three random addresses - the group's block, the value it points at, and for a string key its body - and on 4 KB pages each of them is an address translation. A first-level data TLB holds on the order of 64-96 entries, a few hundred KB, so any table larger than that pays an L2 TLB lookup per access, and on a dependent chain that lookup is latency. Measured on this library's own scored benchmark by running the same binary with its heap on 2 MB pages: **2.6% (gcc) to 3.6% (clang) over the whole score, 5-8% on churn and on random finds at 50000 entries, and 22% of a lookup past the last-level cache**. Nothing asks for huge pages by default, and on the common Linux setting (`/sys/kernel/mm/transparent_hugepage/enabled` = `madvise`) nothing gets them without asking. There are two ways to ask.
+
+**The environment, for the whole process.** glibc 2.35 and later can `madvise` its heap for you:
+
+```sh
+GLIBC_TUNABLES=glibc.malloc.hugetlb=1 ./your_program
+```
+
+This is what the numbers above were measured with, and it is the route that helps *small* tables too, because neighbouring blocks share a 2 MB extent on the heap. Setting the THP mode to `always` does the same for every process on the machine.
+
+**The allocator, for one map.** `include/ankerl/huge_page_allocator.h` is a separate header (it needs `<sys/mman.h>`) with an allocator that puts every block of 2 MB and up on its own 2 MB-aligned, `MADV_HUGEPAGE`d mapping and leaves smaller ones to `std::allocator`:
+
+```cpp
+#include <ankerl/huge_page_allocator.h>
+
+using map_t = ankerl::unordered_dense::huge_page::map<uint64_t, uint64_t>;
+```
+
+`huge_page::map`, `segmented_map`, `set` and `segmented_set` fill the allocator slot for you. This names the same type:
+
+```cpp
+using map_t = ankerl::unordered_dense::map<uint64_t, uint64_t,
+                                           ankerl::unordered_dense::hash<uint64_t>,
+                                           std::equal_to<uint64_t>,
+                                           ankerl::unordered_dense::huge_page_allocator<std::pair<uint64_t, uint64_t>>>;
+```
+
+Both the index and the values get it, since the index rebinds the value allocator. What it is worth, ns per operation with `std::allocator` and with this one, on the scored workloads at sizes the score does not run (clang, Ryzen 9 7950X; gcc within a few percent of the same ratios):
+
+| | 200000 | 800000 | 4000000 |
+|---|---|---|---|
+| build from empty, `uint64_t` | 20.4 → 13.3 (**1.53x**) | 22.1 → 12.8 (**1.73x**) | 38.4 → 24.6 (**1.56x**) |
+| build from empty, `std::string` | 71.9 → 63.6 (1.13x) | 85.5 → 68.6 (1.25x) | 121.8 → 94.4 (1.29x) |
+| churn at a fixed size, `uint64_t` | 12.7 → 12.3 (1.03x) | 16.1 → 12.1 (**1.33x**) | 53.7 → 49.4 (1.09x) |
+| random find, 50% hits, `uint64_t` | 5.49 → 5.45 | 6.50 → 6.21 (1.05x) | 16.3 → 14.3 (1.14x) |
+
+A build gains more than the TLB explains: a vector that doubles faults in every new block, and on 2 MB pages that is 512 times fewer faults. It is not specific to this map - `boost::unordered_flat_map` on the same allocator gains 1.5-1.9x on integer builds and 1.62x on churning 64 byte values, where its single region holds the values inline - so it changes nothing about which map is ahead where; the full table is in `notes/index-design.md`. Two things to know:
+
+* **It only helps once the blocks themselves reach 2 MB**, which is the index from about 210000 entries (32768 groups, 2.9 MB) and the values from `2 MB / sizeof(value_type)` entries. A huge page is 2 MB whole, and an allocator that owns only its own blocks has no neighbour to share one with - that is what the environment route has and this one does not. Below that size, use the environment.
+* **Every block is rounded up to 2 MB, and the rounding is resident memory**, because touching one byte of an `MADV_HUGEPAGE`d extent populates all of it. The map doubles both regions, so the loss is at most half a doubling step per region, while that region sits between doublings. The threshold is the second template parameter (`huge_page_allocator<T, 4 << 20>`), and it cannot go below 2 MB; the `huge_page::` aliases use the default, so a different threshold is the allocator written out.
+
+### Sizing a segment for a huge page
+
+A segmented map never reallocates its values, so a segment on a huge page has no rounding loss to amortize and no copy to pay. `segmented_map`, `segmented_set` and their `pmr::` and `huge_page::` twins take the segment size as a trailing parameter, after the bucket. It defaults to `default_segment_size_bytes`, which is 4096 - far below the allocator's threshold, so a segmented map wants it set:
+
+```cpp
+ankerl::unordered_dense::huge_page::segmented_map<K, V, ankerl::unordered_dense::hash<K>, std::equal_to<K>,
+                                                  ankerl::unordered_dense::bucket_type::group, 16 << 20>
+```
+
+A segment holds a power of two of elements, rounded *down* to fit the byte size, so a 2 MB segment is exactly one huge page for a 16 byte pair and 1.31 MB for a 40 byte one, which is below the threshold and gets no huge page. 16 MB segments bound that rounding at 2 MB each for any element size, and are the setting to use unless `sizeof(value_type)` is a power of two. Measured at 800000 entries, ns per operation, `std::vector` on `std::allocator` / segmented on this allocator with 16 MB segments: build `uint64_t` 22.0 / 14.7, `std::string` 85.6 / **63.3**, 64 byte values 77.1 / **20.5**; churn `uint64_t` 16.1 / 14.5, `std::string` 101.0 / 95.6. The segmented container costs 10-20% on lookups and churn for its extra indirection, and huge pages do not take that back; on builds it is the fastest thing here, because it neither copies nor faults.
+
+On Windows and macOS the class exists with the same interface and forwards everything to `std::allocator`; `huge_page_allocator<T>::uses_huge_pages` says which you got. `scripts/ab/huge_pages.sh` measures it across sizes and workloads, and the measurements are in `notes/index-design.md`.
+
+## Custom Bucket Types
+
+The index is groups of sixteen slots; the bucket type chooses how wide a value index is. The
+default should be good for pretty much everyone. See [the design notes](design.md) for how the index
+works.
+
+### `ankerl::unordered_dense::bucket_type::group`
+
+* Up to 2^32 = 4.29 billion elements on a 64 bit target, 2^31 on a 32 bit one.
+* 5.5 bytes overhead per slot: one 88 byte block per group of sixteen slots, holding the sixteen fingerprints, the group's eight overflow counters and sixteen 4 byte value indices.
+
+### `ankerl::unordered_dense::bucket_type::group_big`
+
+* Up to 2^63 elements on a 64 bit target.
+* 9.5 bytes overhead per slot: the same block with 8 byte value indices instead of 4 byte ones, so 152 bytes per group. On a 32 bit target `std::size_t` is 4 bytes, so it is the same as `group`.
 
 ## Loading a map from its values and its index
 
 A map is two arrays: the values, in insertion order, and the index, plain bytes with no addresses
 in them. Both can be written out and read back, and a map built from them again without hashing a
-single key. A `map_view` or `set_view` reads both in place, from memory the caller owns -- a file
-mapping, a shared memory segment -- and copies nothing.
+single key. A `map_view` or `set_view` reads both in place, from memory the caller owns - a file
+mapping, a shared memory segment - and copies nothing.
 
 ```cpp
 using map_t = ankerl::unordered_dense::map<std::uint64_t, std::uint64_t>;
 
 // writing: the values your way, the index as bytes, and the id next to them
-map.rehash(map.size());        // a loaded index never repairs drift; take it out first
+map.rehash(map.size());        // loading does not repair drift; take it out first
 auto values = map.values();    // std::vector<std::pair<...>>, in insertion order
 auto index = map.index();      // index.data(), index.size() blocks of sizeof(map_t::index_block) bytes
 write(map_t::index_format_id, values, index);
@@ -731,241 +986,38 @@ sudo sysctl vm.nr_hugepages=2048     # 4 GB of 2 MB pages, pinned until set back
 sudo mount -t hugetlbfs -o uid=$(id -u),gid=$(id -g),pagesize=2M none /mnt/huge
 ```
 
-The bytes have to stay what they were. What `trust::checked` checked holds for the bytes as they
-were when the view was constructed. A `mapping::file` mapping shows what another process writes
-to the file afterwards, and that can make a lookup read out of bounds; truncating the file under
-the mapping raises `SIGBUS` on the next lookup that touches a page past the new end. Write a new
-file and `rename()` it into place: a mapping keeps the old file's bytes, and the next mapping gets
-the new ones. A `huge_copy` is a copy and sees neither.
+The bytes have to stay what they were, as [above](#loading-a-map-from-its-values-and-its-index):
+a `mapping::file` mapping shows what another process writes to the file afterwards, and truncating
+the file under it raises `SIGBUS` on the next lookup past the new end. A mapping keeps the old
+file's bytes when a new file is renamed into place. A `huge_copy` is a copy and sees neither.
 
-## Taking the duplicates out of a vector
+## Modules
 
-A `std::vector<std::string>` with repeats in it, and you want each string once. A dense set keeps
-its elements in exactly such a vector, so it can take the caller's, drop the duplicates in place,
-and hand it back:
+`ankerl::unordered_dense` supports c++20 modules. Simply compile `src/ankerl.unordered_dense.cpp` and use the resulting module, e.g. like so:
 
-```cpp
-auto unique(std::vector<std::string>&& v) -> std::vector<std::string> {
-    auto set = ankerl::unordered_dense::set<std::string>();
-    set.replace(std::move(v));        // the set's storage is now the caller's vector
-    return std::move(set).extract();  // and the caller gets it back
-}
+```sh
+clang++ -std=c++20 -I include --precompile -x c++-module src/ankerl.unordered_dense.cpp
+clang++ -std=c++20 -c ankerl.unordered_dense.pcm
 ```
 
-No string is copied and none is allocated. The only allocation in the whole function is the index.
-
-Building the set from the range is the other way, with a `std::make_move_iterator` pair so that the
-strings move rather than being copied:
+To use the module, e.g. in `module_test.cpp`, use 
 
 ```cpp
-auto unique_by_insertion(std::vector<std::string>&& v) -> std::vector<std::string> {
-    auto set = ankerl::unordered_dense::set<std::string>(std::make_move_iterator(v.begin()),
-                                                         std::make_move_iterator(v.end()));
-    return std::move(set).extract();  // the set's own vector, handed over rather than copied
-}
+import ankerl.unordered_dense;
 ```
 
-Moving is safe here because the range insert probes before it constructs anything: a key already
-present is skipped with the element never touched, so only the kept ones leave `v`. It is worth 1.4x
-to 1.7x for keys of 8 to 135 bytes and 1.9x to 2.4x for keys of 200 bytes and up, since below the
-small string buffer a move is a copy.
+and compile with e.g.
 
-Nanoseconds per element of the input, `scripts/ab/unique.cpp`, clang 22 on a Ryzen 9 7950X, keys 8
-to 135 bytes skewed short, median of 31 rounds or more, every version releasing the input inside the
-clock. No duplicates:
-
-| ns per input element | 1000 | 10000 | 100000 | 1000000 |
-|---|---:|---:|---:|---:|
-| `replace()` + `extract()` | **4.97** | **6.48** | **8.62** | **9.73** |
-| range constructor + `extract()` | 14.82 | 23.68 | 23.57 | 49.83 |
-| `std::sort` + `std::unique` | 44.90 | 115.12 | 146.80 | 222.62 |
-
-Neither of the first two copies a string. What separates them is that `replace()` is handed a vector
-that is already the right size, where the range constructor doubles its own.
-
-**Use `replace()` when most of the input survives and the vector is yours to consume**, which is
-2.7x to 5.1x with no duplicates in it. Duplicates narrow that, and at a million elements they turn it
-over: 9.73 / 61.57 / 43.84 ns against the range constructor's 49.83 / 54.36 / 28.60 at none, half and
-nine tenths. Below a hundred thousand `replace()` is still ahead at half. Why, and the `uint64_t`
-control that splits it into the dedup walk and the string destructor, is in
-[notes/index-design.md](../notes/index-design.md).
-
-Both of these need a dense set. One that is not dense cannot hand its storage over at all, since its
-elements are `const`, so every unique string is copied out of it on the way back:
-`boost::unordered_flat_set` filled and copied into a fresh vector costs 10x to 27x the `replace()`
-version here.
-
-
-## `std::erase_if`, and the version macros
-
-`std::erase_if` is specialized for the map and the set, so the C++20 spelling for erasing by a
-predicate works and erases in one pass rather than one lookup per element:
-
-```cpp
-auto erased = std::erase_if(map, [](auto const& kv) { return kv.second < 0; });
+```sh
+clang++ -std=c++20 -fprebuilt-module-path=. ankerl.unordered_dense.o module_test.cpp -o main
 ```
 
-The header's version is three macros, which is what to test against when a feature here is newer
-than the copy someone else has:
+A simple demo script can be found in `test/modules`.
 
-```cpp
-#if ANKERL_UNORDERED_DENSE_VERSION_MAJOR >= 5
-// hash_for(), visit() and merge() exist
-#endif
-```
-
-They are `ANKERL_UNORDERED_DENSE_VERSION_MAJOR`, `_MINOR` and `_PATCH`, and they are also what the
-inline namespace is built from, so two versions of this header in one binary do not silently share
-types.
-
-## Custom Container Types
-
-`unordered_dense` accepts a custom allocator, but you can also specify a custom container for that template argument. That way it is possible to replace the internally used `std::vector` with e.g. `std::deque` or any other container like `boost::interprocess::vector`. This supports fancy pointers (e.g. [offset_ptr](https://www.boost.org/doc/libs/1_80_0/doc/html/interprocess/offset_ptr.html)), so the container can be used with e.g. shared memory provided by `boost::interprocess`.
-
-## `segmented_map` and `segmented_set`
-
-`ankerl::unordered_dense` provides a custom container implementation, `segmented_vector`, that has lower memory requirements than the default `std::vector`. Memory is not contiguous, but it can allocate segments without having to reallocate and move all the elements. `segmented_map` and `segmented_set` put it in the container slot, the way [`realloc_map`](#realloc_map-and-realloc_set) puts a `realloc_vector` there. They are plain `map` and `set`, and these name the same type:
-
-```cpp
-using map_t = ankerl::unordered_dense::segmented_map<uint64_t, uint64_t>;
-using same_t = ankerl::unordered_dense::map<uint64_t, uint64_t, ankerl::unordered_dense::hash<uint64_t>, std::equal_to<uint64_t>,
-                                            ankerl::unordered_dense::segmented_vector<std::pair<uint64_t, uint64_t>>>;
-```
-
-The alias takes an allocator where `map` takes one, builds the `segmented_vector` on it, and takes the segment size after the bucket. A container given in the allocator slot is used as it is. Compared with `map`, this leads to
-
-* Much smoother memory usage of the values, which increases continuously.
-* No high peak memory usage from the values.
-* Faster insertion because elements never need to be moved to newly allocated blocks
-* Slightly slower indexing compared to `std::vector` because an additional indirection is needed.
-
-Here is what each of four maps holds while 10 million `uint64_t -> uint64_t` pairs are inserted into it, with `ankerl::unordered_dense` 5.2.0:
-![allocated memory](allocated_memory.png)
-
-| inserting 10M pairs | held at the end | peak while filling |
-|---|---|---|
-| `ankerl::unordered_dense::map` | 361 MB | 495 MB |
-| `ankerl::unordered_dense::segmented_map` | **253 MB** | **253 MB** |
-| `boost::unordered_flat_map` | 268 MB | 403 MB |
-| `absl::flat_hash_map` | 285 MB | 428 MB |
-
-Every flat and dense map in that chart has the same sawtooth, and for the same reason: growing means allocating the new array before releasing the old one, so the transient is what a caller has to have room for even though nothing ever reports it. `ankerl::unordered_dense::map` has the tallest one, because a dense map grows a vector of values as well as an index.
-
-`segmented_map` is the line without a sawtooth. Its values live in fixed-size segments, so growing adds a segment instead of copying everything into a bigger block, and the memory it holds only ever goes up. The one step still visible in that line is the index doubling, which segmenting does not remove -- but it happens while the values are still small, so on this run it never rises above where the map ends up, and the peak and the steady state are the same number.
-
-The segmenting is about the values: it is those that grow smoothly and whose references stay valid. The index is one plain contiguous array either way, and growing it still allocates the new one beside the old. Since 5.0.0 that is a change from before, when the index was segmented too.
-
-Each line runs to the end of its own fill and then drops to zero, which is that map being destroyed -- for the dense maps in two steps, the index and then the values. So where a line falls off is how long that map took to fill: 0.38 s for boost, 0.39 s for `segmented_map`, 0.44 s for abseil and 0.49 s for `map` on this machine. Do not read that as a build benchmark, though. This chart deliberately does not raise glibc's mmap threshold the way the benchmark suite does, so every large block here is faulted in from the kernel a page at a time, and it is measuring memory rather than speed.
-
-The chart is drawn by `scripts/ab/alloc_timeline.sh -u v5.2.0`, which counts *every* allocation the process makes by replacing global `operator new` -- an allocator handed to a container sees only what that container asks for through it -- charges each one what the allocator really gave away (`malloc_usable_size` plus glibc's chunk header, so the rounding up is counted rather than guessed at), and takes a `std::chrono::steady_clock` reading at each change. The runtimes on the x axis are from one machine and one run; the byte counts are exact.
-
-How much the remaining index spike matters depends on the size of your value. The index is 5.5 bytes per slot, so at the moment it doubles it needs about 16.5 bytes per slot transiently, against `sizeof(value_type)` bytes per element for the values. For `map<uint64_t, uint64_t>` that spike is roughly two thirds of the value storage; for a map with a large value it is a rounding error; for a `set<uint64_t>` it is larger than the values. If you need the index to grow smoothly as well, `reserve()` up front avoids the doubling entirely, which is worth doing for a large map whatever container it uses.
-
-The size of a segment is a template parameter, and it defaults to 4096 bytes, which is small. A map
-that is going on huge pages wants it set: see [Sizing a segment for a huge page](#sizing-a-segment-for-a-huge-page).
-
-A map whose values own heap memory wants it set too. A `segmented_map<std::string, size_t>` with
-4096 byte segments iterates 3.3x slower than `map` at 4M entries, because its 2560 byte segments
-are allocated between the strings' own buffers and every one of them starts the walk cold; with
-256 KB segments it is 1.24x, with 16 MB 1.06x, and lookups, churn and memory do not change. For
-values without heap memory the segment size makes no difference to iteration. The default stays
-small because a non-empty segmented map holds at least one whole segment:
-
-```cpp
-// 256 KB segments for a map of strings
-using map_t = ankerl::unordered_dense::segmented_map<std::string, std::size_t, ankerl::unordered_dense::hash<std::string>,
-                                                     std::equal_to<std::string>, std::allocator<std::pair<std::string, std::size_t>>,
-                                                     ankerl::unordered_dense::bucket_type::group, 256 * 1024>;
-```
-
-## `realloc_map` and `realloc_set`
-
-`include/ankerl/realloc_vector.h` is an optional header with a value container that grows its
-block with `realloc`, instead of allocating a new block, moving the values over and freeing the old
-one. `realloc_map` and `realloc_set` put it in the container slot, the way `segmented_map` puts a
-`segmented_vector` there; `realloc_map<K, V>` is `map<K, V, hash<K>, std::equal_to<K>,
-realloc_vector<std::pair<K, V>>>`:
-
-```cpp
-#include <ankerl/realloc_vector.h>
-
-using map_t = ankerl::unordered_dense::realloc_map<uint64_t, uint64_t>;
-```
-
-It only changes how the values grow, so it is worth something for a map that is built up without
-`reserve()`. With glibc, a block past the mmap threshold grows by `mremap`, which moves the pages
-instead of copying the values into freshly faulted ones, and a smaller block often grows in place.
-Build + destroy time against the same map on `std::vector`, below 1 is faster (Ryzen 9 7950X,
-clang 23, glibc with its default malloc settings, each an average over an octave of sizes; gcc 16
-reads within 0.03 of each):
-
-| entries | 16 byte pair | 72 byte pair |
-|---|---|---|
-| 250000 | 0.97 | **0.41** |
-| 1M | 0.92 | **0.54** |
-| 4M | 0.82 | **0.61** |
-| 16M | 0.85 | **0.65** |
-
-From 4M entries (1M for the 72 byte pairs) that is within a few percent of reserving the values in
-advance; `segmented_map`, which never moves its values, builds 16 byte pairs faster below 4M. Peak
-memory goes down to 0.76-0.83, because the old and the new block do not have to exist at the same
-time. Lookups and iteration run the same code as on a `std::vector`: the values are as contiguous
-and the container keeps the same three pointers, so the score's find and iterate workloads run
-within 0.998-1.001 of the instructions and within 1% of the time under clang and gcc.
-
-* **Only a relocatable type is grown with `realloc`.** `ankerl::unordered_dense::is_trivially_relocatable<T>`
-  is true for a trivial move constructor and a trivial destructor. That includes `std::pair` of
-  such types, which `std::is_trivially_copyable` does not, because its assignment operators are
-  user-provided and relocation never assigns. The standard only promises byte copies for trivially
-  copyable types, so for a pair this is formally outside it; boost's flat map and folly's
-  `fbvector` make the same assumption. Any other type grows the way `std::vector` grows, with
-  `move_if_noexcept`, and `std::string` is one of them. A `realloc_vector` is relocatable itself.
-* **Specialize the trait for a type of your own** that does not point into itself and whose move
-  plus destructor amount to a byte copy, one holding a `std::unique_ptr` say. A `std::pair` is
-  relocatable when both its members are, so that also reaches the pair a `realloc_map` stores:
-
-  ```cpp
-  struct handle {
-      std::unique_ptr<int> p;
-  };
-
-  template <>
-  struct ankerl::unordered_dense::is_trivially_relocatable<handle> : std::true_type {};
-
-  auto map = ankerl::unordered_dense::realloc_map<uint64_t, handle>(); // grows by realloc
-  ```
-
-  Declaring it for a type that points into itself is undefined behaviour that shows up: libstdc++'s
-  `std::string` with a short string is one.
-* **It has no allocator.** The allocator interface cannot grow a block in place, so the container
-  calls `malloc`, `realloc` and `free` itself, and the values cannot be put on `pmr::`, on
-  `huge_page_allocator`, or on a replaced global `operator new`. The index is not the values: it
-  still allocates through `std::allocator`, which is why `allocator_type` is that. For huge pages, ask glibc's `malloc` instead:
-  `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` took a build of 4M 16 byte pairs from 390000 page faults
-  to 25000 (the time was not measured).
-* **`values()` and `extract()` return a `realloc_vector`**, not a `std::vector`. It has the parts
-  of `std::vector` the map uses (`data()`, `size()`, `reserve()`, `emplace_back()`, `pop_back()`,
-  `assign()`, iterators, `shrink_to_fit()`), and the same exception guarantees.
-* **Measured with glibc on Linux only.** It is correct with any `malloc`, but jemalloc, mimalloc
-  and Windows implement `realloc` in their own ways, and what it is worth there is not known.
-
-`scripts/ab/realloc_vector.sh` measures it, and the numbers are in `notes/index-design.md`.
-
-## Custom Bucket Types
-
-The index is groups of sixteen slots; the bucket type chooses how wide a value index is. The
-default should be good for pretty much everyone. See [the design notes](design.md) for how the index
-works.
-
-### `ankerl::unordered_dense::bucket_type::group`
-
-* Up to 2^32 = 4.29 billion elements on a 64 bit target, 2^31 on a 32 bit one.
-* 5.5 bytes overhead per slot: one 88 byte block per group of sixteen slots, holding the sixteen fingerprints, the group's eight overflow counters and sixteen 4 byte value indices.
-
-### `ankerl::unordered_dense::bucket_type::group_big`
-
-* Up to 2^63 elements on a 64 bit target.
-* 9.5 bytes overhead per slot: the same block with 8 byte value indices instead of 4 byte ones, so 152 bytes per group. On a 32 bit target `std::size_t` is 4 bytes, so it is the same as `group`.
+The module exports `map`, `set`, `segmented_map`, `segmented_set`, their `pmr::` versions, the bucket types,
+`hash`, `hash_is_avalanching`, `require_avalanching` and `std::erase_if`. Everything else on this page, e.g.
+`clear_mode`, `map_view` and `trust`, is not exported yet and needs the header. The module also compares
+fingerprints without SSE2, see [Disabling the Vector Probe](#disabling-the-vector-probe).
 
 ## Disabling the Vector Probe
 
@@ -992,7 +1044,7 @@ workloads; on AArch64 it is not, which is why the NEON path exists.
 
 The repository ships a formatter script for LLDB in [`lldb/unordered_dense.py`](../lldb/unordered_dense.py). It makes
 `map`, `set`, `segmented_map`, `segmented_set` (including the `pmr::` variants) and `segmented_vector` print like
-regular containers instead of raw internals, across `map`'s every flavor with one provider:
+regular containers instead of raw internals:
 
 ```
 (lldb) frame variable word_count
@@ -1010,7 +1062,7 @@ command script import /path/to/unordered_dense/lldb/unordered_dense.py
 ```
 
 or put that line into `~/.lldbinit` to always have it. Elements are the densely stored values in the container's
-iteration order -- insertion order until something is erased -- and children are named after their key when the key
+iteration order - insertion order until something is erased - and children are named after their key when the key
 renders as a short scalar or string (`v map[2]` works by index regardless). The script only reads memory, so it is
 safe on core dumps, and `frame variable -R <var>` still shows the raw members whenever they are wanted. Naming
 children by key can be turned off with
@@ -1019,61 +1071,5 @@ children by key can be turned off with
 script unordered_dense.NAME_CHILDREN_BY_KEY = False
 ```
 
-Custom value containers (see [Custom Container Types](#custom-container-types)) fall back to whatever LLDB itself can display for
-them.
-
-## Huge Pages
-
-A lookup touches two or three random addresses -- the group's block, the value it points at, and for a string key its body -- and on 4 KB pages each of them is an address translation. A first-level data TLB holds on the order of 64-96 entries, a few hundred KB, so any table larger than that pays an L2 TLB lookup per access, and on a dependent chain that lookup is latency. Measured on this library's own scored benchmark by running the same binary with its heap on 2 MB pages: **2.6% (gcc) to 3.6% (clang) over the whole score, 5-8% on churn and on random finds at 50000 entries, and 22% of a lookup past the last-level cache**. Nothing asks for huge pages by default, and on the common Linux setting (`/sys/kernel/mm/transparent_hugepage/enabled` = `madvise`) nothing gets them without asking. There are two ways to ask.
-
-**The environment, for the whole process.** glibc 2.35 and later can `madvise` its heap for you:
-
-```sh
-GLIBC_TUNABLES=glibc.malloc.hugetlb=1 ./your_program
-```
-
-This is what the numbers above were measured with, and it is the route that helps *small* tables too, because neighbouring blocks share a 2 MB extent on the heap. Setting the THP mode to `always` does the same for every process on the machine.
-
-**The allocator, for one map.** `include/ankerl/huge_page_allocator.h` is a separate header (it needs `<sys/mman.h>`) with an allocator that puts every block of 2 MB and up on its own 2 MB-aligned, `MADV_HUGEPAGE`d mapping and leaves smaller ones to `std::allocator`:
-
-```cpp
-#include <ankerl/huge_page_allocator.h>
-
-using map_t = ankerl::unordered_dense::huge_page::map<uint64_t, uint64_t>;
-```
-
-`huge_page::map`, `segmented_map`, `set` and `segmented_set` fill the allocator slot for you. This names the same type:
-
-```cpp
-using map_t = ankerl::unordered_dense::map<uint64_t, uint64_t,
-                                           ankerl::unordered_dense::hash<uint64_t>,
-                                           std::equal_to<uint64_t>,
-                                           ankerl::unordered_dense::huge_page_allocator<std::pair<uint64_t, uint64_t>>>;
-```
-
-Both the index and the values get it, since the index rebinds the value allocator. What it is worth, ns per operation with `std::allocator` and with this one, on the scored workloads at sizes the score does not run (clang, Ryzen 9 7950X; gcc within a few percent of the same ratios):
-
-| | 200000 | 800000 | 4000000 |
-|---|---|---|---|
-| build from empty, `uint64_t` | 20.4 → 13.3 (**1.53x**) | 22.1 → 12.8 (**1.73x**) | 38.4 → 24.6 (**1.56x**) |
-| build from empty, `std::string` | 71.9 → 63.6 (1.13x) | 85.5 → 68.6 (1.25x) | 121.8 → 94.4 (1.29x) |
-| churn at a fixed size, `uint64_t` | 12.7 → 12.3 (1.03x) | 16.1 → 12.1 (**1.33x**) | 53.7 → 49.4 (1.09x) |
-| random find, 50% hits, `uint64_t` | 5.49 → 5.45 | 6.50 → 6.21 (1.05x) | 16.3 → 14.3 (1.14x) |
-
-A build gains more than the TLB explains: a vector that doubles faults in every new block, and on 2 MB pages that is 512 times fewer faults. It is not specific to this map -- `boost::unordered_flat_map` on the same allocator gains 1.5-1.9x on integer builds and 1.62x on churning 64 byte values, where its single region holds the values inline -- so it changes nothing about which map is ahead where; the full table is in `notes/index-design.md`. Two things to know:
-
-* **It only helps once the blocks themselves reach 2 MB**, which is the index from about 370000 entries and the values from `2 MB / sizeof(value_type)` entries. A huge page is 2 MB whole, and an allocator that owns only its own blocks has no neighbour to share one with -- that is what the environment route has and this one does not. Below that size, use the environment.
-* **Every block is rounded up to 2 MB, and the rounding is resident memory**, because touching one byte of an `MADV_HUGEPAGE`d extent populates all of it. The map doubles both regions, so the loss is at most half a doubling step per region, while that region sits between doublings. The threshold is the second template parameter (`huge_page_allocator<T, 4 << 20>`), and it cannot go below 2 MB; the `huge_page::` aliases use the default, so a different threshold is the allocator written out.
-
-### Sizing a segment for a huge page
-
-A segmented map never reallocates its values, so a segment on a huge page has no rounding loss to amortize and no copy to pay. `segmented_map`, `segmented_set` and their `pmr::` and `huge_page::` twins take the segment size as a trailing parameter, after the bucket. It defaults to `default_segment_size_bytes`, which is 4096 -- far below the allocator's threshold, so a segmented map wants it set:
-
-```cpp
-ankerl::unordered_dense::huge_page::segmented_map<K, V, ankerl::unordered_dense::hash<K>, std::equal_to<K>,
-                                                  ankerl::unordered_dense::bucket_type::group, 16 << 20>
-```
-
-A segment holds a power of two of elements, rounded *down* to fit the byte size, so a 2 MB segment is exactly one huge page for a 16 byte pair and 1.28 MB -- below the threshold, no huge page -- for a 40 byte one. 16 MB segments bound that rounding at 2 MB each for any element size, and are the setting to use unless `sizeof(value_type)` is a power of two. Measured at 800000 entries, ns per operation, `std::vector` on `std::allocator` / segmented on this allocator with 16 MB segments: build `uint64_t` 22.0 / 14.7, `std::string` 85.6 / **63.3**, 64 byte values 77.1 / **20.5**; churn `uint64_t` 16.1 / 14.5, `std::string` 101.0 / 95.6. The segmented container costs 10-20% on lookups and churn for its extra indirection, and huge pages do not take that back; on builds it is the fastest thing here, because it neither copies nor faults.
-
-On Windows and macOS the class exists with the same interface and forwards everything to `std::allocator`; `huge_page_allocator<T>::uses_huge_pages` says which you got. `scripts/ab/huge_pages.sh` measures it across sizes and workloads, and the measurements are in `notes/index-design.md`.
+`realloc_map`, `realloc_set`, `map_view`, `set_view` and custom value containers (see
+[Custom Container Types](#custom-container-types)) fall back to whatever LLDB itself can display for them.

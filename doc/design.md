@@ -6,16 +6,16 @@ How `ankerl::unordered_dense::map` and `set` store their elements and find them 
 in [Usage](usage.md), the numbers in [Benchmarks](benchmarks.md).
 
 The map/set has two data structures:
-* `std::vector<value_type>` which holds all data. map/set iterators are just `std::vector<value_type>::iterator`!
-* An indexing structure, which is a flat array of blocks. Each block is one group of sixteen slots: their fingerprints, the group's overflow counters, and the sixteen value indices, all in the same 88 bytes.
+* `std::vector<value_type>` which holds all data. The map's iterators are just the vector's iterators!
+* An indexing structure, which is a flat array of blocks. Each block is one group of sixteen slots: their fingerprints, the group's overflow counters, and the sixteen value indices, all in the same 88 bytes (152 with `bucket_type::group_big`, whose value indices are 8 bytes).
 
-![The 88 byte block: sixteen fingerprints, eight overflow counters, sixteen value indices, and the values vector they point into](group-block.svg)
+![One lookup: the hash's top bits pick a block of the index, its low byte is compared with the block's sixteen fingerprints, and the matching slot's value index points into the values vector](index-structure.svg)
 
 This index is one of eighteen taken apart in
 [The Index Structures of Fast C++ Hash Maps](https://martin.ankerl.com/2026/09/09/hash-map-index-structures/),
 which compares it against SwissTable, boost, F14, emhash8, emilib, indivi, Verstable and ihtab on
 the same workloads and the same machine. [The group index](https://martin.ankerl.com/2026/09/09/hash-map-index-structures/#group-index)
-is the chapter on this one, and the figure above is from it.
+is the chapter on this one.
 
 ## Inserts
 
@@ -59,9 +59,9 @@ against a fresh 1.031, and 1.265 per miss against 1.052. At a load of 0.80 it is
 1.039 and 1.432 against 1.086. It levels off after about four turnovers rather than growing, which
 is the difference from a design that leaves tombstones behind and has to rehash them away.
 
-A lookup that *finds* something inside an operation that writes -- `operator[]`, `try_emplace`,
-`insert` -- puts that element back in its home group if there is room, which costs a load and two
-stores and needs no second hash, since the probe just computed the home. That takes back much of
+A lookup that *finds* something inside an operation that writes, e.g. `operator[]`, `try_emplace`,
+`insert`, `emplace` or `merge`, puts that element back in its home group if there is room. That
+costs a load, a few stores and decrementing the counters it passed, and needs no second hash, since the probe just computed the home. That takes back much of
 the drift: one such lookup per erase-and-insert round leaves the churned table at 1.094 groups per
 hit and 1.163 per miss, against 1.136 and 1.265 without it, and four such lookups at 1.056 and
 1.099. A workload that only reads gets none of this, and `rehash()` rebuilds the index if you want

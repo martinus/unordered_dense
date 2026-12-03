@@ -1,0 +1,334 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 658" font-family="Inter, system-ui, sans-serif" font-size="13">
+  <style>
+    .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px}
+    .muted{fill:#6b7280}
+    .lbl{fill:#1f2937;font-size:12px}
+    .hd{fill:#1f2937;font-weight:600}
+    .cell{fill:#fff;stroke:#1f2937;stroke-width:1.2}
+    .fp{fill:#ccfbf1}
+    .dist{fill:#e0f2fe}
+    .idx{fill:#fef3c7}
+    .ovf{fill:#ede9fe}
+    .payload{fill:#f1f5f9}
+    .sent{fill:url(#hatch);stroke:#9ca3af;stroke-width:1.2}
+    .arrow{stroke:#0f766e;stroke-width:1.6;fill:none;marker-end:url(#head)}
+    .thin{stroke:#9ca3af;stroke-width:1;fill:none}
+    .cell.hl{stroke:#0f766e;stroke-width:2.6}
+    .box{fill:#f6f8fa;stroke:#9ca3af;stroke-width:1.2}
+    .surface{fill:#ffffff}
+    @media (prefers-color-scheme: dark){
+      .surface{fill:#0d1117}
+      .muted{fill:#9ca3af}.lbl{fill:#e6edf3}.hd{fill:#f0f6fc}
+      .cell{stroke:#8b949e}.thin{stroke:#6e7681}.box{fill:#161b22;stroke:#6e7681}
+    }
+  </style>
+  <defs>
+    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="6" stroke="#d1d5db" stroke-width="2"/>
+    </pattern>
+    <marker id="head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#0f766e"/>
+    </marker>
+  </defs>
+  <rect class="surface" width="940" height="658"/>
+  <text x="20" y="24" class="hd" text-anchor="start">unordered_dense: the index, one block of it, and one lookup</text>
+  <text x="120" y="74" class="muted" text-anchor="end">hash(key)</text>
+  <rect x="132" y="58" width="170" height="22" class="cell payload"/>
+  <rect x="302" y="58" width="306" height="22" class="cell"/>
+  <rect x="608" y="58" width="68" height="22" class="cell fp"/>
+  <text x="217" y="73" class="mono" text-anchor="middle">top bits: group 3</text>
+  <text x="642" y="73" class="mono" text-anchor="middle">5A</text>
+  <path d="M132,56 L132,50 L676,50 L676,56" class="thin"/>
+  <text x="404" y="46" class="muted" text-anchor="middle">the whole hash: 64 bits</text>
+  <text x="708" y="68" class="lbl" text-anchor="start">1. The top bits pick the group,</text>
+  <text x="708" y="84" class="lbl" text-anchor="start">the low byte is the fingerprint.</text>
+  <text x="120" y="140" class="muted" text-anchor="end">index</text>
+  <rect x="132.0" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="159" y="139" class="mono" text-anchor="middle">0</text>
+  <rect x="186.4" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="214" y="139" class="mono" text-anchor="middle">1</text>
+  <rect x="240.8" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="268" y="139" class="mono" text-anchor="middle">2</text>
+  <rect x="295.2" y="120" width="54.4" height="30" class="cell fp hl"/>
+  <text x="322" y="139" class="mono" text-anchor="middle">3</text>
+  <rect x="349.6" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="377" y="139" class="mono" text-anchor="middle">4</text>
+  <rect x="404.0" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="431" y="139" class="mono" text-anchor="middle">5</text>
+  <rect x="458.4" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="486" y="139" class="mono" text-anchor="middle">6</text>
+  <rect x="512.8" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="540" y="139" class="mono" text-anchor="middle">7</text>
+  <text x="594" y="139" class="lbl" text-anchor="middle">...</text>
+  <rect x="621.6" y="120" width="54.4" height="30" class="cell payload"/>
+  <text x="649" y="139" class="mono" text-anchor="middle">n-1</text>
+  <path d="M217.0,80 C217.0,98 322,98 322,117" class="arrow"/>
+  <text x="708" y="134" class="muted" text-anchor="start">One array of 88 byte blocks,</text>
+  <text x="708" y="150" class="muted" text-anchor="start">one block per group of 16 slots.</text>
+  <path d="M295.2,150 L24,190" class="thin"/>
+  <path d="M349.6,150 L682,190" class="thin"/>
+  <rect x="16" y="190" width="674" height="324" rx="8" class="box"/>
+  <text x="28" y="209" class="hd" text-anchor="start">block 3: one 88 byte block, all of it about the same 16 slots</text>
+  <text x="181" y="242" class="muted" font-size="10" text-anchor="middle">16 fingerprints</text>
+  <text x="256" y="242" class="muted" font-size="10" text-anchor="middle">8 counters</text>
+  <text x="478" y="242" class="muted" font-size="10" text-anchor="middle">16 value indices</text>
+  <rect x="132.0" y="246" width="98.9" height="16" class="cell fp"/>
+  <text x="181.5" y="258" class="mono" text-anchor="middle" font-size="9"></text>
+  <rect x="230.9" y="246" width="49.5" height="16" class="cell ovf"/>
+  <text x="255.6" y="258" class="mono" text-anchor="middle" font-size="9"></text>
+  <rect x="280.4" y="246" width="395.6" height="16" class="cell idx"/>
+  <text x="478.2" y="258" class="mono" text-anchor="middle" font-size="9"></text>
+  <line x1="132.0" y1="262" x2="132.0" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="138.2" y1="262" x2="138.2" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="144.4" y1="262" x2="144.4" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="150.5" y1="262" x2="150.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="156.7" y1="262" x2="156.7" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="162.9" y1="262" x2="162.9" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="169.1" y1="262" x2="169.1" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="175.3" y1="262" x2="175.3" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="181.5" y1="262" x2="181.5" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="187.6" y1="262" x2="187.6" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="193.8" y1="262" x2="193.8" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="200.0" y1="262" x2="200.0" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="206.2" y1="262" x2="206.2" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="212.4" y1="262" x2="212.4" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="218.5" y1="262" x2="218.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="224.7" y1="262" x2="224.7" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="230.9" y1="262" x2="230.9" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="237.1" y1="262" x2="237.1" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="243.3" y1="262" x2="243.3" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="249.5" y1="262" x2="249.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="255.6" y1="262" x2="255.6" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="261.8" y1="262" x2="261.8" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="268.0" y1="262" x2="268.0" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="274.2" y1="262" x2="274.2" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="280.4" y1="262" x2="280.4" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="286.5" y1="262" x2="286.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="292.7" y1="262" x2="292.7" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="298.9" y1="262" x2="298.9" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="305.1" y1="262" x2="305.1" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="311.3" y1="262" x2="311.3" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="317.5" y1="262" x2="317.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="323.6" y1="262" x2="323.6" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="329.8" y1="262" x2="329.8" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="336.0" y1="262" x2="336.0" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="342.2" y1="262" x2="342.2" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="348.4" y1="262" x2="348.4" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="354.5" y1="262" x2="354.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="360.7" y1="262" x2="360.7" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="366.9" y1="262" x2="366.9" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="373.1" y1="262" x2="373.1" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="379.3" y1="262" x2="379.3" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="385.5" y1="262" x2="385.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="391.6" y1="262" x2="391.6" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="397.8" y1="262" x2="397.8" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="404.0" y1="262" x2="404.0" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="410.2" y1="262" x2="410.2" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="416.4" y1="262" x2="416.4" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="422.5" y1="262" x2="422.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="428.7" y1="262" x2="428.7" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="434.9" y1="262" x2="434.9" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="441.1" y1="262" x2="441.1" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="447.3" y1="262" x2="447.3" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="453.5" y1="262" x2="453.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="459.6" y1="262" x2="459.6" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="465.8" y1="262" x2="465.8" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="472.0" y1="262" x2="472.0" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="478.2" y1="262" x2="478.2" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="484.4" y1="262" x2="484.4" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="490.5" y1="262" x2="490.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="496.7" y1="262" x2="496.7" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="502.9" y1="262" x2="502.9" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="509.1" y1="262" x2="509.1" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="515.3" y1="262" x2="515.3" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="521.5" y1="262" x2="521.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="527.6" y1="262" x2="527.6" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="533.8" y1="262" x2="533.8" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="540.0" y1="262" x2="540.0" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="546.2" y1="262" x2="546.2" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="552.4" y1="262" x2="552.4" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="558.5" y1="262" x2="558.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="564.7" y1="262" x2="564.7" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="570.9" y1="262" x2="570.9" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="577.1" y1="262" x2="577.1" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="583.3" y1="262" x2="583.3" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="589.5" y1="262" x2="589.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="595.6" y1="262" x2="595.6" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="601.8" y1="262" x2="601.8" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="608.0" y1="262" x2="608.0" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="614.2" y1="262" x2="614.2" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="620.4" y1="262" x2="620.4" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="626.5" y1="262" x2="626.5" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <line x1="632.7" y1="262" x2="632.7" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="638.9" y1="262" x2="638.9" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="645.1" y1="262" x2="645.1" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="651.3" y1="262" x2="651.3" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="657.5" y1="262" x2="657.5" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="663.6" y1="262" x2="663.6" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="669.8" y1="262" x2="669.8" y2="267" stroke="#9ca3af" stroke-width="0.6"/>
+  <line x1="676.0" y1="262" x2="676.0" y2="270" stroke="#9ca3af" stroke-width="1"/>
+  <text x="132.0" y="283" class="muted" text-anchor="start" font-size="10">0</text>
+  <text x="230.9" y="283" class="muted" text-anchor="middle" font-size="10">16</text>
+  <text x="280.4" y="283" class="muted" text-anchor="middle" font-size="10">24</text>
+  <text x="676.0" y="283" class="muted" text-anchor="end" font-size="10">88</text>
+  <text x="120" y="260" class="muted" text-anchor="end">in bytes</text>
+  <text x="708" y="256" class="muted" text-anchor="start">The block, to scale.</text>
+  <text x="149" y="320" class="muted" font-size="10" text-anchor="middle">0</text>
+  <text x="183" y="320" class="muted" font-size="10" text-anchor="middle">1</text>
+  <text x="217" y="320" class="muted" font-size="10" text-anchor="middle">2</text>
+  <text x="251" y="320" class="muted" font-size="10" text-anchor="middle">3</text>
+  <text x="285" y="320" class="muted" font-size="10" text-anchor="middle">4</text>
+  <text x="319" y="320" class="muted" font-size="10" text-anchor="middle">5</text>
+  <text x="353" y="320" class="muted" font-size="10" text-anchor="middle">6</text>
+  <text x="387" y="320" class="muted" font-size="10" text-anchor="middle">7</text>
+  <text x="421" y="320" class="muted" font-size="10" text-anchor="middle">8</text>
+  <text x="455" y="320" class="muted" font-size="10" text-anchor="middle">9</text>
+  <text x="489" y="320" class="muted" font-size="10" text-anchor="middle">10</text>
+  <text x="523" y="320" class="muted" font-size="10" text-anchor="middle">11</text>
+  <text x="557" y="320" class="muted" font-size="10" text-anchor="middle">12</text>
+  <text x="591" y="320" class="muted" font-size="10" text-anchor="middle">13</text>
+  <text x="625" y="320" class="muted" font-size="10" text-anchor="middle">14</text>
+  <text x="659" y="320" class="muted" font-size="10" text-anchor="middle">15</text>
+  <text x="120" y="346" class="muted" text-anchor="end">fingerprints</text>
+  <rect x="132" y="326" width="34" height="30" class="cell fp"/>
+  <text x="149" y="345" class="mono" text-anchor="middle">9C</text>
+  <rect x="166" y="326" width="34" height="30" class="cell sent"/>
+  <rect x="200" y="326" width="34" height="30" class="cell fp"/>
+  <text x="217" y="345" class="mono" text-anchor="middle">41</text>
+  <rect x="234" y="326" width="34" height="30" class="cell fp"/>
+  <text x="251" y="345" class="mono" text-anchor="middle">E3</text>
+  <rect x="268" y="326" width="34" height="30" class="cell fp"/>
+  <text x="285" y="345" class="mono" text-anchor="middle">07</text>
+  <rect x="302" y="326" width="34" height="30" class="cell sent"/>
+  <rect x="336" y="326" width="34" height="30" class="cell fp"/>
+  <text x="353" y="345" class="mono" text-anchor="middle">B3</text>
+  <rect x="370" y="326" width="34" height="30" class="cell fp hl"/>
+  <text x="387" y="345" class="mono" text-anchor="middle">5A</text>
+  <rect x="404" y="326" width="34" height="30" class="cell sent"/>
+  <rect x="438" y="326" width="34" height="30" class="cell fp"/>
+  <text x="455" y="345" class="mono" text-anchor="middle">22</text>
+  <rect x="472" y="326" width="34" height="30" class="cell fp"/>
+  <text x="489" y="345" class="mono" text-anchor="middle">C6</text>
+  <rect x="506" y="326" width="34" height="30" class="cell fp"/>
+  <text x="523" y="345" class="mono" text-anchor="middle">8E</text>
+  <rect x="540" y="326" width="34" height="30" class="cell sent"/>
+  <rect x="574" y="326" width="34" height="30" class="cell fp"/>
+  <text x="591" y="345" class="mono" text-anchor="middle">6D</text>
+  <rect x="608" y="326" width="34" height="30" class="cell fp"/>
+  <text x="625" y="345" class="mono" text-anchor="middle">F1</text>
+  <rect x="642" y="326" width="34" height="30" class="cell sent"/>
+  <text x="708" y="334" class="lbl" text-anchor="start">2. 5A is compared with all 16</text>
+  <text x="708" y="350" class="lbl" text-anchor="start">fingerprints in one instruction.</text>
+  <text x="708" y="366" class="lbl" text-anchor="start">Slot 7 matches. Hatched is empty.</text>
+  <text x="149" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=0</text>
+  <text x="183" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=1</text>
+  <text x="217" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=2</text>
+  <text x="251" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=3</text>
+  <text x="285" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=4</text>
+  <text x="319" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=5</text>
+  <text x="353" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=6</text>
+  <text x="387" y="390" class="muted" font-size="10" text-anchor="middle">&amp;7=7</text>
+  <text x="120" y="416" class="muted" text-anchor="end">counters</text>
+  <rect x="132" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="149" y="415" class="mono" text-anchor="middle">0</text>
+  <rect x="166" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="183" y="415" class="mono" text-anchor="middle">1</text>
+  <rect x="200" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="217" y="415" class="mono" text-anchor="middle">0</text>
+  <rect x="234" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="251" y="415" class="mono" text-anchor="middle">0</text>
+  <rect x="268" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="285" y="415" class="mono" text-anchor="middle">0</text>
+  <rect x="302" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="319" y="415" class="mono" text-anchor="middle">2</text>
+  <rect x="336" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="353" y="415" class="mono" text-anchor="middle">0</text>
+  <rect x="370" y="396" width="34" height="30" class="cell ovf"/>
+  <text x="387" y="415" class="mono" text-anchor="middle">0</text>
+  <text x="708" y="404" class="muted" text-anchor="start">On a miss, counter 5A &amp; 7 = 2</text>
+  <text x="708" y="420" class="muted" text-anchor="start">decides: 0 means the key is not</text>
+  <text x="708" y="436" class="muted" text-anchor="start">there, else try the next group.</text>
+  <text x="149" y="460" class="muted" font-size="10" text-anchor="middle">0</text>
+  <text x="183" y="460" class="muted" font-size="10" text-anchor="middle">1</text>
+  <text x="217" y="460" class="muted" font-size="10" text-anchor="middle">2</text>
+  <text x="251" y="460" class="muted" font-size="10" text-anchor="middle">3</text>
+  <text x="285" y="460" class="muted" font-size="10" text-anchor="middle">4</text>
+  <text x="319" y="460" class="muted" font-size="10" text-anchor="middle">5</text>
+  <text x="353" y="460" class="muted" font-size="10" text-anchor="middle">6</text>
+  <text x="387" y="460" class="muted" font-size="10" text-anchor="middle">7</text>
+  <text x="421" y="460" class="muted" font-size="10" text-anchor="middle">8</text>
+  <text x="455" y="460" class="muted" font-size="10" text-anchor="middle">9</text>
+  <text x="489" y="460" class="muted" font-size="10" text-anchor="middle">10</text>
+  <text x="523" y="460" class="muted" font-size="10" text-anchor="middle">11</text>
+  <text x="557" y="460" class="muted" font-size="10" text-anchor="middle">12</text>
+  <text x="591" y="460" class="muted" font-size="10" text-anchor="middle">13</text>
+  <text x="625" y="460" class="muted" font-size="10" text-anchor="middle">14</text>
+  <text x="659" y="460" class="muted" font-size="10" text-anchor="middle">15</text>
+  <text x="120" y="486" class="muted" text-anchor="end">value indices</text>
+  <rect x="132" y="466" width="34" height="30" class="cell idx"/>
+  <text x="149" y="485" class="mono" text-anchor="middle">17</text>
+  <rect x="166" y="466" width="34" height="30" class="cell sent"/>
+  <rect x="200" y="466" width="34" height="30" class="cell idx"/>
+  <text x="217" y="485" class="mono" text-anchor="middle">3</text>
+  <rect x="234" y="466" width="34" height="30" class="cell idx"/>
+  <text x="251" y="485" class="mono" text-anchor="middle">41</text>
+  <rect x="268" y="466" width="34" height="30" class="cell idx"/>
+  <text x="285" y="485" class="mono" text-anchor="middle">8</text>
+  <rect x="302" y="466" width="34" height="30" class="cell sent"/>
+  <rect x="336" y="466" width="34" height="30" class="cell idx"/>
+  <text x="353" y="485" class="mono" text-anchor="middle">26</text>
+  <rect x="370" y="466" width="34" height="30" class="cell idx hl"/>
+  <text x="387" y="485" class="mono" text-anchor="middle">4</text>
+  <rect x="404" y="466" width="34" height="30" class="cell sent"/>
+  <rect x="438" y="466" width="34" height="30" class="cell idx"/>
+  <text x="455" y="485" class="mono" text-anchor="middle">12</text>
+  <rect x="472" y="466" width="34" height="30" class="cell idx"/>
+  <text x="489" y="485" class="mono" text-anchor="middle">33</text>
+  <rect x="506" y="466" width="34" height="30" class="cell idx"/>
+  <text x="523" y="485" class="mono" text-anchor="middle">0</text>
+  <rect x="540" y="466" width="34" height="30" class="cell sent"/>
+  <rect x="574" y="466" width="34" height="30" class="cell idx"/>
+  <text x="591" y="485" class="mono" text-anchor="middle">21</text>
+  <rect x="608" y="466" width="34" height="30" class="cell idx"/>
+  <text x="625" y="485" class="mono" text-anchor="middle">9</text>
+  <rect x="642" y="466" width="34" height="30" class="cell sent"/>
+  <text x="708" y="474" class="lbl" text-anchor="start">3. Slot 7 says the element is</text>
+  <text x="708" y="490" class="lbl" text-anchor="start">values[4]. A uint32_t per slot.</text>
+  <rect x="16" y="558" width="674" height="80" rx="8" class="box"/>
+  <text x="28" y="627" class="hd" text-anchor="start">values: a separate std::vector&lt;std::pair&lt;Key, T&gt;&gt;, in insertion order</text>
+  <text x="120" y="594" class="muted" text-anchor="end">values</text>
+  <rect x="132" y="574" width="34" height="30" class="cell payload"/>
+  <text x="149" y="593" class="mono" text-anchor="middle">0</text>
+  <rect x="166" y="574" width="34" height="30" class="cell payload"/>
+  <text x="183" y="593" class="mono" text-anchor="middle">1</text>
+  <rect x="200" y="574" width="34" height="30" class="cell payload"/>
+  <text x="217" y="593" class="mono" text-anchor="middle">2</text>
+  <rect x="234" y="574" width="34" height="30" class="cell payload"/>
+  <text x="251" y="593" class="mono" text-anchor="middle">3</text>
+  <rect x="268" y="574" width="34" height="30" class="cell payload hl"/>
+  <text x="285" y="593" class="mono" text-anchor="middle">4</text>
+  <rect x="302" y="574" width="34" height="30" class="cell payload"/>
+  <text x="319" y="593" class="mono" text-anchor="middle">5</text>
+  <rect x="336" y="574" width="34" height="30" class="cell payload"/>
+  <text x="353" y="593" class="mono" text-anchor="middle">6</text>
+  <rect x="370" y="574" width="34" height="30" class="cell payload"/>
+  <text x="387" y="593" class="mono" text-anchor="middle">7</text>
+  <rect x="404" y="574" width="34" height="30" class="cell payload"/>
+  <text x="421" y="593" class="mono" text-anchor="middle">8</text>
+  <rect x="438" y="574" width="34" height="30" class="cell payload"/>
+  <text x="455" y="593" class="mono" text-anchor="middle">9</text>
+  <rect x="472" y="574" width="34" height="30" class="cell payload"/>
+  <text x="489" y="593" class="mono" text-anchor="middle">10</text>
+  <rect x="506" y="574" width="34" height="30" class="cell payload"/>
+  <text x="523" y="593" class="mono" text-anchor="middle">11</text>
+  <rect x="540" y="574" width="34" height="30" class="cell payload"/>
+  <text x="557" y="593" class="mono" text-anchor="middle">12</text>
+  <rect x="574" y="574" width="34" height="30" class="cell payload"/>
+  <text x="591" y="593" class="mono" text-anchor="middle">13</text>
+  <rect x="608" y="574" width="34" height="30" class="cell payload"/>
+  <text x="625" y="593" class="mono" text-anchor="middle">14</text>
+  <text x="659" y="593" class="lbl" text-anchor="middle">...</text>
+  <path d="M387.0,496 C387.0,536 285.0,524 285.0,571" class="arrow"/>
+  <text x="708" y="582" class="lbl" text-anchor="start">4. Compare the key in values[4].</text>
+  <text x="708" y="598" class="lbl" text-anchor="start">Equal means found.</text>
+</svg>

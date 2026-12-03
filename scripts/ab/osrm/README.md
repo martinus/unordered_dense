@@ -11,7 +11,13 @@ CMake 3.29 or newer, so `build.sh` uses the CMake vcpkg downloads. Paths are har
 
 1. `build.sh std|seg|map` on three source copies without `.git`.
 2. `prepare.sh`: Berlin from Geofabrik, prepared once with the std build for CH and MLD.
-3. `run.sh ROUNDS`: per round, variant (order rotated) and algorithm, a fresh `osrm-routed -t 1` on core 2,
-   and OSRM's own `scripts/ci/e2e_benchmark.py` (seeded, 50 warm-ups, 1000 requests) on core 3 for each
-   method, with `test/data/berlin_gps_traces.csv.gz` as CI used it. The server logs are kept.
-4. `summarize.py`: client requests per second and server-side time per method, as ratios to std.
+3. The GPS traces CI used, unpacked once to where `run.sh` reads them:
+   `gunzip -c /home/martinus/gra/osrmbench/src-std/test/data/berlin_gps_traces.csv.gz > /home/martinus/gra/osrmbench/gps_traces.csv`.
+4. `run.sh [ROUNDS] > /home/martinus/gra/osrmbench/results.txt`: per round, variant (order rotated) and
+   algorithm (`ch`, `mld`), a fresh `osrm-routed -t 1` on core 2, and OSRM's own
+   `scripts/ci/e2e_benchmark.py` (seeded, 50 warm-ups, 1000 requests) on core 3 for each method.
+   `ROUNDS` defaults to 3; `VARS` (default `std seg map`) names the builds. Each line is
+   `round variant algorithm method ops/s`. The server logs go to `logs/`.
+5. `summarize.py [DIR]`: reads `DIR/results.txt` and `DIR/logs/` (default
+   `/home/martinus/gra/osrmbench`), and prints client requests per second and server-side time per
+   method, as ratios to std.

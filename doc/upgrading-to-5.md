@@ -1,5 +1,7 @@
 # Upgrading from 4.x to 5.0
 
+[README](../README.md) · [Usage](usage.md) · [Design](design.md) · [Benchmarks](benchmarks.md) · [Real world usage](users.md)
+
 ## Most projects do nothing
 
 If you use `map` or `set` with the default template arguments, and you do not store hash values
@@ -154,15 +156,14 @@ that 4.x did not have. `reserve()` up front removes it.
 #endif
 ```
 
-The inline namespace follows the version, so `ankerl::unordered_dense::v5_3_3` is also the exact
-version, and linking two translation units built against different versions is a link error rather
-than a silent mismatch.
+There are also `_MINOR` and `_PATCH`, see [the version macros](usage.md#stderase_if-and-the-version-macros).
 
 ## What you get for the trouble
 
-Against 4.11.0, measured on a Ryzen 9 7950X: `uint64_t` keys find about 1.5x faster and build up to
-2.3x faster, `std::string` keys 1.0x to 1.3x, and memory overhead is 5.5 bytes per slot instead of
-8. Iteration does not move, because 4.11.0 already stored its values in a `std::vector` and that is
+Against 4.11.0, in the [benchmark](benchmarks.md) on a Ryzen 9 7950X: with `uint64_t` keys 5.2.0
+builds and destroys 1.65x faster, finds 1.30x and churns 1.49x faster, and 4.11.0 needs 1.15x its
+peak memory. With `std::string` keys it is 1.28x, 1.12x and 1.10x. The index needs 5.5 bytes per slot
+instead of 8. Iteration does not move, because 4.11.0 already stored its values in a `std::vector` and that is
 where iteration speed came from. The [release notes](https://github.com/martinus/unordered_dense/releases/tag/v5.0.0)
 have the full tables and the cases where it does not help.
 

@@ -20,7 +20,7 @@
 # of each variant and tri/variant (above 1.00 means the variant is faster than what ships).
 set -euo pipefail
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-mode=${1:?probes or time}
+mode=${1:?probes, score or time}
 shift
 
 headers() { # variant... -> $build/hdr-<v>/ankerl/{unordered_dense.h,stl.h}
