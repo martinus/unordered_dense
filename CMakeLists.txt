@@ -55,6 +55,12 @@ if(ANKERL_ENABLE_EXAMPLE)
         target_link_libraries(example PRIVATE unordered_dense::unordered_dense_module)
         # force no std module as cmake support is experimental
         target_compile_definitions(example PRIVATE MODULES ANKERL_UNORDERED_DENSE_STD_MODULE=0)
+
+        # The example uses a map and nothing else; this names every other public type and enum
+        # through the module, so that a name the module forgets to export fails to compile.
+        add_executable(module_test test/modules/module_test.cpp)
+        target_link_libraries(module_test PRIVATE unordered_dense::unordered_dense_module)
+        target_compile_definitions(module_test PRIVATE ANKERL_UNORDERED_DENSE_STD_MODULE=0)
     endif()
 endif()
 

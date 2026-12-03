@@ -1014,10 +1014,11 @@ clang++ -std=c++20 -fprebuilt-module-path=. ankerl.unordered_dense.o module_test
 
 A simple demo script can be found in `test/modules`.
 
-The module exports `map`, `set`, `segmented_map`, `segmented_set`, their `pmr::` versions, the bucket types,
-`hash`, `hash_is_avalanching`, `require_avalanching` and `std::erase_if`. Everything else on this page, e.g.
-`clear_mode`, `map_view` and `trust`, is not exported yet and needs the header. The module also compares
-fingerprints without SSE2, see [Disabling the Vector Probe](#disabling-the-vector-probe).
+The module exports everything public in `unordered_dense.h`: `map`, `set`, `segmented_map`, `segmented_set`,
+their `pmr::` versions, `map_view`, `set_view`, `segmented_vector`, the bucket types, the hash and its traits,
+`clear_mode`, `trust`, `verify_level` and `std::erase_if`. The optional headers (`huge_page_allocator.h`,
+`mapped_view.h`, `realloc_vector.h`) are not part of it. The module also compares fingerprints without SSE2,
+see [Disabling the Vector Probe](#disabling-the-vector-probe).
 
 ## Disabling the Vector Probe
 

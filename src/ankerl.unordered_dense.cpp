@@ -40,6 +40,15 @@ export namespace ankerl::unordered_dense {
       using ankerl::unordered_dense::segmented_map;
       using ankerl::unordered_dense::set;
       using ankerl::unordered_dense::segmented_set;
+      using ankerl::unordered_dense::map_view;
+      using ankerl::unordered_dense::set_view;
+      using ankerl::unordered_dense::segmented_vector;
+      using ankerl::unordered_dense::default_segment_size_bytes;
+
+      using ankerl::unordered_dense::clear_mode;
+      using ankerl::unordered_dense::trust;
+      using ankerl::unordered_dense::verify_level;
+
       namespace bucket_type {
         using ankerl::unordered_dense::bucket_type::basic_group;
         using ankerl::unordered_dense::bucket_type::group;
