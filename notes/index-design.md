@@ -108,6 +108,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [Before NEON: on ARM the branch was 1.11x main, the same overall as on x86, split the opposite way](#before-neon-on-arm-the-branch-was-111x-main-the-same-overall-as-on-x86-split-the-opposite-way) · 2026-09-05 · superseded
   - [NEON closed the ARM lookup gap, and it was the whole gap](#neon-closed-the-arm-lookup-gap-and-it-was-the-whole-gap) · 2026-09-05 · kept
   - [The whole matrix, run on CI rather than on the desktop](#the-whole-matrix-run-on-ci-rather-than-on-the-desktop) · 2026-09-06 · info
+  - [32 bit MinGW targeting XP did not compile, and no CI leg could have seen it](#32-bit-mingw-targeting-xp-did-not-compile-and-no-ci-leg-could-have-seen-it) · 2026-12-03 · kept
 - [Insert: what it inlines into its caller, and the call boundary](#insert-what-it-inlines-into-its-caller-and-the-call-boundary)
   - [The insert path is split in two by clang, and that is most of the build gap to boost.](#the-insert-path-is-split-in-two-by-clang-and-that-is-most-of-the-build-gap-to-boost) · 2026-09-05 · kept
   - [The insert path's instructions, counted one by one: the clang/gcc gap is the call boundary, and PGO removes all of it](#the-insert-paths-instructions-counted-one-by-one-the-clanggcc-gap-is-the-call-boundary-and-pgo-removes-all-of-it) · 2026-09-10 · info
@@ -1761,6 +1762,7 @@ This section covers the map on machines other than the x86 desktop: the ARM runn
 - `it64` is the column to distrust across machines: 0.77 on an EPYC 7763 runner, 1.35 for the same binary on the 7950X.
 - Push any branch to `bench` to re-measure every machine in CI.
 - Prefetch tuning on ARM is still unasked (see [The SSE probe audited](#the-sse-probe-audited-and-its-one-real-redundancy-is-compiler-dependent)).
+- 32 bit MinGW is tested without MSYS2 since 2026-12-03, and a pre-Vista target compiles again ([32 bit MinGW targeting XP did not compile](#32-bit-mingw-targeting-xp-did-not-compile-and-no-ci-leg-could-have-seen-it)).
 
 ### Before NEON: on ARM the branch was 1.11x main, the same overall as on x86, split the opposite way
 
@@ -1830,6 +1832,31 @@ The desktop's own numbers (1.21 clang, 1.25 gcc) sit inside this spread, so the 
 Same compiler, same flags, same source, so the same assembly. The machines are an EPYC 7763 on the runner against a Ryzen 7950X here, and the answer swings 1.75x between them.
 
 `it64` can do that because it is the workload least about the index: 5000 inserts and 5000 erases against 25 million element visits. It is almost entirely a vectorisable sum over the value vector, which is the same `std::vector<std::pair<K, V>>` in both maps. Whichever way the two loops happen to land, one of them wins by a lot on a given microarchitecture, and nothing about the group index is being measured. The lesson for reading the matrix is narrow: `it64` is the column to distrust across machines, and a difference there is not evidence about the index. Every other workload agrees between the desktop and both runner architectures.
+
+### 32 bit MinGW targeting XP did not compile, and no CI leg could have seen it
+
+*2026-12-03 · #393 · kept · Ryzen 9 7950X; Ubuntu 24.04 `g++-mingw-w64-*-win32` (gcc 13, win32 thread model), Ubuntu 26.10 (gcc 16, win32), Fedora 45 `mingw{32,64}-gcc-c++` (gcc 16, posix), llvm-mingw 20261117 msvcrt; `test/oldest_compiler/main.cpp` with the CI flags*
+
+#393 dropped the two MSYS2 MINGW32 legs because MSYS2 is retiring its i686 packages. A comment on it asked to keep 32 bit MinGW, for w64devkit and llvm-mingw on msvcrt.dll in retro development. Checking what that audience compiles found a real bug. `stl.h` skips `<memory_resource>` when gcc ≥ 13 with the win32 thread model targets a Windows before Vista, because `<memory_resource>` includes `<mutex>` and `<mutex>` does not compile there (0314c5f). The guard tested `__MINGW64__`, and gcc defines that for 64 bit targets only.
+
+| toolchain | thread model | `_WIN32_WINNT` | C++17 before | C++17 after | C++23 after |
+|---|---|---|---|---|---|
+| gcc 13, i686 | win32 | 0x501 | **fails** | ok | **fails** in gcc's own `<memory>` |
+| gcc 13, x86_64 | win32 | 0x501 | ok | ok | **fails** in gcc's own `<memory>` |
+| gcc 13, both | win32 | 0x601 | ok | ok | ok |
+| gcc 16, i686 | win32 | 0x501 | **fails** | ok | ok |
+| gcc 16, both | posix | 0x501 and 0x601 | ok | ok | ok |
+
+"After" is the guard on `__MINGW32__`, which gcc defines for every MinGW target. gcc 16 still needs the guard: a bare `#include <memory_resource>` fails there at 0x501. gcc 13's failure at C++20 and later is a bare `#include <memory>`, which no header can work around.
+
+The dropped legs could never have caught this. MSYS2's gcc uses the posix thread model and the build sets no `_WIN32_WINNT`. CI now has two replacements, neither going through MSYS2:
+
+- `mingw-cross` (ubuntu-latest, apt) compiles and links the smoke test for i686 and x86_64 with the win32 thread model, at C++17 targeting XP and at C++23 targeting Windows 7.
+- The build matrix's llvm-mingw leg downloads the release zip, pinned by version and sha256, and runs the whole suite as an i686 binary under WoW64.
+
+The first local cross-build of the suite with llvm-mingw failed in `test/bench/game_of_life.cpp`, which used `std::chrono::steady_clock` without including `<chrono>`. libc++ for MinGW does not include it transitively; every other leg's standard library did.
+
+What this says and does not say: the header compiles for 32 bit MinGW on both toolchains the comment named, and the suite builds for i686 with llvm-mingw; whether it passes there is the CI leg's first run. Nothing here ran w64devkit itself. Its thread model is the thing to check if a w64devkit user reports a `__gthread_cond_t` error.
 
 ## Insert: what it inlines into its caller, and the call boundary
 
@@ -5572,7 +5599,7 @@ meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++<matrix cpp_std, defa
 meson test -C builddir --print-errorlogs <matrix test_args>
 ```
 
-The MinGW job is separate: it sets only `-Dcpp_std=c++<cxx_standard>` (17 or 23).
+The MinGW job is separate: it sets only `-Dcpp_std=c++<cxx_standard>` (17 or 23), and it is 64 bit only since #393. 32 bit MinGW is the build matrix's llvm-mingw leg (runs the suite) and the `mingw-cross` job (gcc's win32 thread model, XP target, compile only); see [32 bit MinGW targeting XP did not compile, and no CI leg could have seen it](#32-bit-mingw-targeting-xp-did-not-compile-and-no-ci-leg-could-have-seen-it).
 
 `--force-fallback-for=fmt` builds against the vendored fmt, not whatever the runner has installed.
 
