@@ -18,7 +18,7 @@
 #
 
 project('unordered_dense', 'cpp',
-    version: '5.3.3',
+    version: '5.4.0',
     license: 'MIT',
     default_options : [
         'cpp_std=c++17', 

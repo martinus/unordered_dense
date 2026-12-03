@@ -1,7 +1,7 @@
 ///////////////////////// ankerl::unordered_dense::realloc_vector /////////////////////////
 
 // An opt-in value container that grows with realloc.
-// Version 5.3.3
+// Version 5.4.0
 // https://github.com/martinus/unordered_dense
 //
 // Licensed under the MIT License <http://opensource.org/licenses/MIT>.
