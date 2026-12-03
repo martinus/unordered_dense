@@ -5,6 +5,7 @@
 #include <app/doctest.h> // for TestCase, skip, ResultBuilder
 #include <fmt/format.h>  // for format, print
 
+#include <chrono> // for steady_clock
 #include <unordered_map>
 #include <vector>
 

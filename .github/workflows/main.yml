@@ -257,6 +257,20 @@ jobs:
             apt: libboost-dev
             setup_args: -Dcpp_args=-DANKERL_UNORDERED_DENSE_HAS_NEON=0
 
+          # 32 bit MinGW, run: clang, libc++ and msvcrt.dll, the llvm-mingw toolchain that retro
+          # development uses (the comment on #393). MSYS2 is retiring MINGW32, so this takes the
+          # release zip, pinned by version and checksum, and runs the whole suite natively under
+          # WoW64. -static, so the test binary cannot pick up the toolchain's own 64 bit
+          # libc++.dll from PATH. The win32 thread model and a pre-Vista target are the
+          # mingw-cross job's, since llvm-mingw has neither.
+          - name: Windows MinGW (llvm-mingw, C++17, 32bit)
+            id: windows-llvm-mingw-32
+            os: windows-latest
+            cxx: i686-w64-mingw32-clang++
+            llvm_mingw: '20261117'
+            llvm_mingw_sha256: 17db10bd2c0bcbf55e5e4382475190165d0fc90dfe52ca165a51f1dfb1ca19c8
+            setup_args: -Dcpp_link_args=-static
+
           # address and undefined are one leg per compiler rather than two: they compose, and the
           # pair costs one build instead of two. halt_on_error is the point of running UBSan at
           # all -- without it the runtime prints the error and the test still exits 0, so a green
@@ -360,6 +374,22 @@ jobs:
         if: matrix.msvc_arch
         with:
           arch: ${{ matrix.msvc_arch }}
+      - name: Install llvm-mingw
+        if: matrix.llvm_mingw
+        shell: pwsh
+        env:
+          VERSION: ${{ matrix.llvm_mingw }}
+          SHA256: ${{ matrix.llvm_mingw_sha256 }}
+        run: |
+          $name = "llvm-mingw-$env:VERSION-msvcrt-x86_64"
+          $zip = "$env:RUNNER_TEMP\$name.zip"
+          curl.exe -fsSL -o $zip "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:VERSION/$name.zip"
+          if ($LASTEXITCODE -ne 0) { throw "download of $name.zip failed" }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:SHA256) { throw "checksum mismatch for $name.zip" }
+          # Windows' own bsdtar reads zip; a GNU tar earlier on PATH would not.
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "extracting $name.zip failed" }
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\$name\bin"
       # Every runner has to build against the same fmt. The macOS images ship a Homebrew fmt and
       # the linux jobs used to apt-install libfmt-dev, while everything else fell back to the
       # wrap, so three legs were testing against three different libraries. fmt is only test
@@ -387,8 +417,8 @@ jobs:
   #
   # 64 bit only. MSYS2 is phasing out its 32 bit MINGW32 environment with no replacement: by
   # 2026-11-23 mingw-w64-i686-ccache and mingw-w64-i686-python-pip were gone and both 32 bit legs
-  # failed in pacman, before compiling anything. 32 bit builds are still covered by the two MSVC
-  # 32 bit legs and the gcc and clang 32 bit Linux legs.
+  # failed in pacman, before compiling anything (#393). 32 bit MinGW is covered instead by the
+  # llvm-mingw leg of the build job, which runs the suite, and by the mingw-cross job.
   mingw:
     name: MinGW (C++${{ matrix.cxx_standard }}, ${{ matrix.arch_name }})
     runs-on: windows-latest
@@ -542,6 +572,30 @@ jobs:
             echo "::error::find_package accepted version 99, so it is not checking versions"
             exit 1
           fi
+
+  # What neither MinGW job builds: gcc's win32 thread model (MSYS2's gcc is posix, llvm-mingw has
+  # no libstdc++) targeting a Windows before Vista, as retro development does. There <mutex> does
+  # not compile, and <memory_resource> includes it. stl.h's guard against that checked
+  # __MINGW64__, which gcc defines for 64 bit targets only, so 32 bit targeting XP did not compile
+  # at all; nobody noticed until the comment on #393. gcc 13 also fails in its own <memory> for
+  # C++20 and later at XP, which no guard in the header can help (gcc 16 does not), so XP is
+  # checked at C++17 and C++23 at Windows 7. Compile and link only: running needs wine, and the
+  # llvm-mingw leg runs the suite on 32 bit Windows.
+  mingw-cross:
+    name: MinGW cross (gcc, win32 threads, 32 and 64bit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686-win32 g++-mingw-w64-x86-64-win32
+      - run: |
+          for arch in i686 x86_64; do
+            cxx=$arch-w64-mingw32-g++-win32
+            $cxx --version | head -n 1
+            $cxx $FLAGS -std=c++17 -D_WIN32_WINNT=0x501 test/oldest_compiler/main.cpp -o /tmp/smoke-$arch-xp.exe
+            $cxx $FLAGS -std=c++23 -D_WIN32_WINNT=0x601 test/oldest_compiler/main.cpp -o /tmp/smoke-$arch-win7.exe
+          done
+        env:
+          FLAGS: -O2 -Wall -Wextra -Wconversion -Wold-style-cast -pedantic-errors -Werror -Iinclude -static
 
   # The oldest compilers the header supports, gcc 7 and clang 5 (with libc++ 5 and libstdc++ 10):
   # #394 found 5.3.2 and 5.3.3 not compiling on clang 5 at all, and main failing on gcc 7 to 9 as

@@ -47,7 +47,7 @@ Answering a speed question from memory has produced wrong numbers here more than
 - **Merge only when told.** "Merge when green": start `.claude/skills/issues/watch_ci.sh N` with
   `run_in_background` (it waits for the runs on the PR's current head; a loop over `gh pr checks`
   exits at once after a push, before any check exists), then merge only if every leg of
-  `gh pr checks N` reads `pass` (34 legs since 2026-12-02); otherwise report. Read the tabular view:
+  `gh pr checks N` reads `pass` (36 legs since 2026-12-03); otherwise report. Read the tabular view:
   the JSON `conclusion` is `""` while pending, not null. A leg cancelled with "not acquired by
   Runner" (macOS arm64 capacity, #394) never ran and is not a failure; `watch_ci.sh` re-runs it.
   Run `gh pr checks N` before saying a PR's CI "is running": two such legs sat unnoticed (#392).
@@ -87,6 +87,7 @@ CI legs to reproduce locally before pushing header or test changes, each caught 
 - 32-bit (gcc and clang): `g++ -m32 -std=c++17 -fsyntax-only -Wall -Wextra -Wconversion -Wold-style-cast -pedantic-errors -Iinclude -Itest -I$(dirname $(find subprojects/doctest-2.5.3 -name doctest.h)) <file>` — clang and MSVC each catch narrowings the other misses.
 - `-fno-exceptions` (both compilers) for anything that throws; the header has `ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()`.
 - Oldest compilers, gcc 7 and clang 5 (#394: 5.3.2 and 5.3.3 did not compile on clang 5, and no leg noticed): the `oldest-compiler` job in `main.yml` holds the image digests and flags; locally `podman run --rm -v "$PWD:/w:Z" -w /w docker.io/library/gcc:7 g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/oldest_compiler/main.cpp`, likewise `docker.io/silkeh/clang:5` with `-stdlib=libc++`.
+- 32-bit MinGW (#393's comment: XP-targeting 32 bit gcc did not compile, and a libc++ test build missed `<chrono>`): the `mingw-cross` job's script in `ubuntu:24.04` with `g++-mingw-w64-{i686,x86-64}-win32`; for the suite, the linux-host llvm-mingw release (`msvcrt-ubuntu-22.04-x86_64`) and a meson cross file with `i686-w64-mingw32-clang++` and `cpp_link_args = ['-static']` — compile only, wine in a container hangs in `wineboot`.
 - MSVC (`/W4 /WX`, no local compiler): no `std::getenv` in tests, C4996 (#359 went red on four legs); use `fuzz::detail::env()`. A test's `if` on a constant: `if constexpr`.
 - **Unity leg whenever a test file is added or removed**: `ninja -C builddir/unity16 && ./builddir/unity16/test/udm-test` (`--unity=on --unity-size=16`). A new file shifts every later file's chunk and can collide anonymous-namespace names.
 - ASan+UBSan (`builddir/san_address`) for anything touching memory or the index.
