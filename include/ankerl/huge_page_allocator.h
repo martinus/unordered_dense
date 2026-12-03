@@ -215,7 +215,10 @@ private:
 namespace huge_page {
 
 template <class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
-using map = detail::table<Key, T, Hash, KeyEqual, huge_page_allocator<std::pair<Key, T>>, Bucket, false>;
+using map = unordered_dense::map<Key, T, Hash, KeyEqual, huge_page_allocator<std::pair<Key, T>>, Bucket>;
+
+template <class Key, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
+using set = unordered_dense::set<Key, Hash, KeyEqual, huge_page_allocator<Key>, Bucket>;
 
 // The segment size is worth setting here, and is not defaulted to a large one: a segment is
 // allocated whole, so a 16 MB default would cost a map with ten elements 16 MB. The default gets
@@ -228,30 +231,16 @@ template <class Key,
           class KeyEqual = std::equal_to<Key>,
           class Bucket = bucket_type::group,
           std::size_t MaxSegmentSizeBytes = default_segment_size_bytes>
-using segmented_map = detail::table<
-    Key,
-    T,
-    Hash,
-    KeyEqual,
-    detail::segmented_container_for<std::pair<Key, T>, huge_page_allocator<std::pair<Key, T>>, MaxSegmentSizeBytes>,
-    Bucket,
-    true>;
-
-template <class Key, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
-using set = detail::table<Key, void, Hash, KeyEqual, huge_page_allocator<Key>, Bucket, false>;
+using segmented_map = unordered_dense::
+    segmented_map<Key, T, Hash, KeyEqual, huge_page_allocator<std::pair<Key, T>>, Bucket, MaxSegmentSizeBytes>;
 
 template <class Key,
           class Hash = hash<Key>,
           class KeyEqual = std::equal_to<Key>,
           class Bucket = bucket_type::group,
           std::size_t MaxSegmentSizeBytes = default_segment_size_bytes>
-using segmented_set = detail::table<Key,
-                                    void,
-                                    Hash,
-                                    KeyEqual,
-                                    detail::segmented_container_for<Key, huge_page_allocator<Key>, MaxSegmentSizeBytes>,
-                                    Bucket,
-                                    true>;
+using segmented_set =
+    unordered_dense::segmented_set<Key, Hash, KeyEqual, huge_page_allocator<Key>, Bucket, MaxSegmentSizeBytes>;
 
 } // namespace huge_page
 

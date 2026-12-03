@@ -36,7 +36,11 @@ struct shm_remove {
     auto operator=(shm_remove&&) -> shm_remove = delete;
 };
 
-TYPE_TO_STRING_MAP(int, std::string, ankerl::unordered_dense::hash<int>, std::equal_to<int>, shmem_vector);
+// Not TYPE_TO_STRING_MAP: with a container in the slot, segmented_map is that same map (#399).
+TYPE_TO_STRING(
+    ankerl::unordered_dense::map<int, std::string, ankerl::unordered_dense::hash<int>, std::equal_to<int>, shmem_vector>);
+TYPE_TO_STRING(ankerl::unordered_dense::
+                   segmented_map<int, std::string, ankerl::unordered_dense::hash<int>, std::equal_to<int>, shmem_allocator>);
 
 // See https://www.boost.org/doc/libs/1_80_0/doc/html/interprocess/allocators_containers.html
 TEST_CASE_TEMPLATE(

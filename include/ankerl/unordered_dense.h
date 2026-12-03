@@ -2005,6 +2005,9 @@ public:
 template <typename T>
 using detect_is_view = typename T::is_view;
 
+template <typename Container>
+using detect_data = decltype(std::declval<Container const&>().data());
+
 template <typename Container, typename It>
 using detect_range_assign = decltype(std::declval<Container&>().assign(std::declval<It>(), std::declval<It>()));
 
@@ -2033,22 +2036,18 @@ template <class Key,
           class Hash,
           class KeyEqual,
           class AllocatorOrContainer,
-          class Bucket,
-          bool IsSegmented>
+          class Bucket>
 class table : public std::conditional_t<is_map_v<T>, base_table_type_map<T>, base_table_type_set> {
     using underlying_value_type = std::conditional_t<is_map_v<T>, std::pair<Key, T>, Key>;
-    using underlying_container_type = std::conditional_t<IsSegmented,
-                                                         segmented_vector<underlying_value_type, AllocatorOrContainer>,
-                                                         std::vector<underlying_value_type, AllocatorOrContainer>>;
 
 public:
-    using value_container_type = std::
-        conditional_t<is_detected_v<detect_iterator, AllocatorOrContainer>, AllocatorOrContainer, underlying_container_type>;
+    using value_container_type = std::conditional_t<is_detected_v<detect_iterator, AllocatorOrContainer>,
+                                                    AllocatorOrContainer,
+                                                    std::vector<underlying_value_type, AllocatorOrContainer>>;
 
 private:
-    // IsSegmented is about the values -- stable references, no reallocation of the payload. The
-    // index is two plain arrays either way: it is 5.5 bytes per slot, and a probe reads it by
-    // pointer.
+    // Whatever holds the values -- a segmented_vector for stable references, say -- the index is
+    // one plain array: it is 5.5 bytes per slot, and a probe reads it by pointer.
     using bucket_container_type = detail::index_container_for<Bucket, AllocatorOrContainer, value_container_type>;
     static_assert(std::is_same_v<typename bucket_container_type::block, detail::group_block<Bucket>>,
                   "an index container holds detail::group_block<Bucket>, see \"A custom index container\" in doc/usage.md");
@@ -2164,7 +2163,12 @@ public:
     using index_block = detail::group_block<Bucket>;
     using index_view = detail::group_view<Bucket>;
     static constexpr bool is_view_v = detail::is_detected_v<detail::detect_is_view, value_container_type>;
-    using view_type = table<Key, T, Hash, KeyEqual, detail::view_container<value_type>, Bucket, false>;
+    // Whether the values are one array that data() points at: std::vector and realloc_vector, not
+    // segmented_vector or std::deque. view() needs it.
+    static constexpr bool has_contiguous_values_v = std::is_convertible_v<
+        typename detail::detector<detail::nonesuch, void, detail::detect_data, value_container_type>::type,
+        value_type const*>;
+    using view_type = table<Key, T, Hash, KeyEqual, detail::view_container<value_type>, Bucket>;
     // What at() returns on a non-const table: the mapped value, const on a view, whose values are.
     template <typename Q>
     using mapped_ref = std::conditional_t<is_view_v, Q const&, Q&>;
@@ -2193,14 +2197,14 @@ private:
     // Wider than the need -- every table is a friend of every other, where merge wants only the ones
     // holding the same value type in the same container -- and C++17 has no way to say less: a friend
     // template cannot constrain its own argument list.
-    template <class, class, class, class, class, class, bool>
+    template <class, class, class, class, class, class>
     friend class table;
 
     // What merge() accepts: this table with another hash or another key_equal, which is the pair the
     // standard allows to differ. Everything else has to match, because the elements move out of one
     // container and into the other.
     template <class H2, class KE2>
-    using sibling_table = table<Key, T, H2, KE2, AllocatorOrContainer, Bucket, IsSegmented>;
+    using sibling_table = table<Key, T, H2, KE2, AllocatorOrContainer, Bucket>;
 
     static_assert(std::is_trivially_destructible_v<Bucket>, "assert there's no need to call destructor / std::destroy");
     static_assert(std::is_trivially_copyable_v<Bucket>, "assert we can just memset / memcpy");
@@ -5101,8 +5105,9 @@ public:
     }
 
     // nonstandard API (#299): a read only view of this table, sharing its bytes; invalidated like
-    // index() and values(). For values in one array; a segmented table has none.
-    template <bool V = is_view_v, std::enable_if_t<!V && !IsSegmented, bool> = true>
+    // index() and values(). Only for a value container whose data() points at its values in one
+    // array: a segmented_vector has none.
+    template <bool V = !is_view_v && has_contiguous_values_v, std::enable_if_t<V, bool> = true>
     [[nodiscard]] auto view() const noexcept -> view_type {
         return view_type(
             detail::view_container<value_type>(m_values.data(), m_values.size()), index(), trust::unchecked, m_hash, m_equal);
@@ -5248,20 +5253,15 @@ public:
     }
 };
 
-// What a segmented alias puts in the container slot, so that the segment size can be chosen there.
-//
-// `table` builds `segmented_vector<value_type, Alloc>` itself from its IsSegmented flag, and that
-// spelling has no room for a size. Resolving the container in the alias reaches it without an eighth
-// `table` parameter, which would change `erase_if`'s deduction and every mangled name. The default
-// size passes the allocator through instead of wrapping it, because `table` then builds exactly this
-// type anyway and `segmented_map<K, V>` stays the type it has always been.
+// What a segmented alias puts in the container slot: a segmented_vector on the allocator it was
+// given, or a container given in the allocator slot as it is. A segmented_map is a map with this
+// container in its fifth parameter, the way realloc_map is one with a realloc_vector (#399).
 template <class Value, class AllocatorOrContainer, std::size_t MaxSegmentSizeBytes>
 struct segmented_container {
     static_assert(!is_detected_v<detect_iterator, AllocatorOrContainer> || MaxSegmentSizeBytes == default_segment_size_bytes,
                   "a container in the allocator slot carries its own segment size; drop the size argument");
 
-    using type = std::conditional_t<is_detected_v<detect_iterator, AllocatorOrContainer> ||
-                                        MaxSegmentSizeBytes == default_segment_size_bytes,
+    using type = std::conditional_t<is_detected_v<detect_iterator, AllocatorOrContainer>,
                                     AllocatorOrContainer,
                                     segmented_vector<Value, AllocatorOrContainer, MaxSegmentSizeBytes>>;
 };
@@ -5277,8 +5277,17 @@ template <class Key,
           class KeyEqual = std::equal_to<Key>,
           class AllocatorOrContainer = std::allocator<std::pair<Key, T>>,
           class Bucket = bucket_type::group>
-using map = detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket, false>;
+using map = detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket>;
 
+template <class Key,
+          class Hash = hash<Key>,
+          class KeyEqual = std::equal_to<Key>,
+          class AllocatorOrContainer = std::allocator<Key>,
+          class Bucket = bucket_type::group>
+using set = detail::table<Key, void, Hash, KeyEqual, AllocatorOrContainer, Bucket>;
+
+// A map and a set whose values are in a segmented_vector: `map` with that container in the container
+// slot, built here from the allocator so that the segment size can be given after the bucket.
 template <class Key,
           class T,
           class Hash = hash<Key>,
@@ -5286,21 +5295,12 @@ template <class Key,
           class AllocatorOrContainer = std::allocator<std::pair<Key, T>>,
           class Bucket = bucket_type::group,
           std::size_t MaxSegmentSizeBytes = default_segment_size_bytes>
-using segmented_map =
-    detail::table<Key,
-                  T,
-                  Hash,
-                  KeyEqual,
-                  detail::segmented_container_for<std::pair<Key, T>, AllocatorOrContainer, MaxSegmentSizeBytes>,
-                  Bucket,
-                  true>;
-
-template <class Key,
-          class Hash = hash<Key>,
-          class KeyEqual = std::equal_to<Key>,
-          class AllocatorOrContainer = std::allocator<Key>,
-          class Bucket = bucket_type::group>
-using set = detail::table<Key, void, Hash, KeyEqual, AllocatorOrContainer, Bucket, false>;
+using segmented_map = map<Key,
+                          T,
+                          Hash,
+                          KeyEqual,
+                          detail::segmented_container_for<std::pair<Key, T>, AllocatorOrContainer, MaxSegmentSizeBytes>,
+                          Bucket>;
 
 template <class Key,
           class Hash = hash<Key>,
@@ -5308,22 +5308,17 @@ template <class Key,
           class AllocatorOrContainer = std::allocator<Key>,
           class Bucket = bucket_type::group,
           std::size_t MaxSegmentSizeBytes = default_segment_size_bytes>
-using segmented_set = detail::table<Key,
-                                    void,
-                                    Hash,
-                                    KeyEqual,
-                                    detail::segmented_container_for<Key, AllocatorOrContainer, MaxSegmentSizeBytes>,
-                                    Bucket,
-                                    true>;
+using segmented_set =
+    set<Key, Hash, KeyEqual, detail::segmented_container_for<Key, AllocatorOrContainer, MaxSegmentSizeBytes>, Bucket>;
 
 // A read only map or set over memory the caller owns (#299): the values as one array and the index
 // as table::index() gave it out, constructed from both with no hashing and nothing copied. See
 // "Loading a map from its values and its index" in doc/usage.md for what the caller must provide.
 template <class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
-using map_view = detail::table<Key, T, Hash, KeyEqual, detail::view_container<std::pair<Key, T>>, Bucket, false>;
+using map_view = detail::table<Key, T, Hash, KeyEqual, detail::view_container<std::pair<Key, T>>, Bucket>;
 
 template <class Key, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
-using set_view = detail::table<Key, void, Hash, KeyEqual, detail::view_container<Key>, Bucket, false>;
+using set_view = detail::table<Key, void, Hash, KeyEqual, detail::view_container<Key>, Bucket>;
 
 #    if defined(ANKERL_UNORDERED_DENSE_PMR)
 
@@ -5331,7 +5326,10 @@ namespace pmr {
 
 template <class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
 using map =
-    detail::table<Key, T, Hash, KeyEqual, ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<std::pair<Key, T>>, Bucket, false>;
+    unordered_dense::map<Key, T, Hash, KeyEqual, ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<std::pair<Key, T>>, Bucket>;
+
+template <class Key, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
+using set = unordered_dense::set<Key, Hash, KeyEqual, ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<Key>, Bucket>;
 
 template <class Key,
           class T,
@@ -5339,33 +5337,21 @@ template <class Key,
           class KeyEqual = std::equal_to<Key>,
           class Bucket = bucket_type::group,
           std::size_t MaxSegmentSizeBytes = default_segment_size_bytes>
-using segmented_map =
-    detail::table<Key,
-                  T,
-                  Hash,
-                  KeyEqual,
-                  detail::segmented_container_for<std::pair<Key, T>,
-                                                  ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<std::pair<Key, T>>,
-                                                  MaxSegmentSizeBytes>,
-                  Bucket,
-                  true>;
-
-template <class Key, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>, class Bucket = bucket_type::group>
-using set = detail::table<Key, void, Hash, KeyEqual, ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<Key>, Bucket, false>;
+using segmented_map = unordered_dense::segmented_map<Key,
+                                                     T,
+                                                     Hash,
+                                                     KeyEqual,
+                                                     ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<std::pair<Key, T>>,
+                                                     Bucket,
+                                                     MaxSegmentSizeBytes>;
 
 template <class Key,
           class Hash = hash<Key>,
           class KeyEqual = std::equal_to<Key>,
           class Bucket = bucket_type::group,
           std::size_t MaxSegmentSizeBytes = default_segment_size_bytes>
-using segmented_set = detail::table<
-    Key,
-    void,
-    Hash,
-    KeyEqual,
-    detail::segmented_container_for<Key, ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<Key>, MaxSegmentSizeBytes>,
-    Bucket,
-    true>;
+using segmented_set = unordered_dense::
+    segmented_set<Key, Hash, KeyEqual, ANKERL_UNORDERED_DENSE_PMR::polymorphic_allocator<Key>, Bucket, MaxSegmentSizeBytes>;
 
 } // namespace pmr
 
@@ -5383,18 +5369,11 @@ using segmented_set = detail::table<
 
 namespace std { // NOLINT(cert-dcl58-cpp)
 
-template <class Key,
-          class T,
-          class Hash,
-          class KeyEqual,
-          class AllocatorOrContainer,
-          class Bucket,
-          class Pred,
-          bool IsSegmented>
+template <class Key, class T, class Hash, class KeyEqual, class AllocatorOrContainer, class Bucket, class Pred>
 // NOLINTNEXTLINE(cert-dcl58-cpp)
-auto erase_if(ankerl::unordered_dense::detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket, IsSegmented>& map,
-              Pred pred) -> std::size_t {
-    using map_t = ankerl::unordered_dense::detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket, IsSegmented>;
+auto erase_if(ankerl::unordered_dense::detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket>& map, Pred pred)
+    -> std::size_t {
+    using map_t = ankerl::unordered_dense::detail::table<Key, T, Hash, KeyEqual, AllocatorOrContainer, Bucket>;
 
     // going back to front because erase() invalidates the end iterator
     auto const old_size = map.size();
