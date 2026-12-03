@@ -1,16 +1,19 @@
-A simple example that demonstrats how to make use of `unordered_dense` with cmake.
+# Using an installed unordered_dense from CMake
 
-Use globally installed `unordered_dense`:
+A small example program. Install it first, as described in the main [README](../README.md#installation).
+
+Installed system wide, in the default location:
+
 ```sh
 mkdir build && cd build
-cmake -DCMAKE_INSTALL_PREFIX:PATH=${HOME}/unordered_dense_install ..
-make
+cmake ..
+cmake --build .
 ```
 
-Use locall installed `unordered_dense`, as in the main README.md:
+Installed into a prefix of your own, e.g. `${HOME}/unordered_dense_install`:
 
 ```sh
 mkdir build && cd build
-cmake -DCMAKE_INSTALL_PREFIX:PATH=${HOME}/unordered_dense_install ..
-make
+cmake -DCMAKE_PREFIX_PATH:PATH=${HOME}/unordered_dense_install ..
+cmake --build .
 ```

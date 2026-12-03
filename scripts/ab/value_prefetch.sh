@@ -1,7 +1,7 @@
 #!/bin/bash
 # Is a value address that the hash predicts worth prefetching? (issue #229)
 #
-#   scripts/ab/value_prefetch.sh [-c COMPILER] [-k u64|str|big] [-p "12 14 16"] [-r REPS]
+#   scripts/ab/value_prefetch.sh [-c COMPILER] [-k u64|str|big] [-p "14 16 18 20"] [-r REPS]
 #
 # This map pays two dependent memory accesses on a hit -- the group block, then the value -- where a
 # flat map pays one. The value's address cannot be predicted, because the value vector is ordered by

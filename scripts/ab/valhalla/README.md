@@ -17,6 +17,7 @@ lacks Valhalla's dependencies. Paths are hard-coded to `/home/martinus/gra/valbe
 4. `gen.py` writes the request files; `validate.py` (against a running service) replaces the
    Mannheim-Usedom file with points that route to Kassel, since the box reaches outside Germany and one
    unconnected point fails a whole request (error 170).
-5. `run.sh ROUNDS`: per round and variant, a fresh `valhalla_service` with one worker pinned to cores
-   2-3, one warm-up request, then each file's 20 requests timed with `client.py`. `FILES=...` limits
-   the files.
+5. `run.sh [ROUNDS]` (default 4): per round and variant (order rotated), a fresh `valhalla_service`
+   with one worker pinned to cores 2-3, all 20 requests of `berlin_20.jsonl` as an untimed warm-up,
+   then each file's 20 requests timed with `client.py`. `FILES=...` limits the files (default
+   `berlin_20 berlin_50 mannheim_usedom_20`). Each line is `round variant file seconds ok-requests`.

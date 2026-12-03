@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Usage](usage.md) · [Design](design.md) · **Benchmarks** · [Real world usage](users.md)
 
-The long version of the graphs in the [README](../README.md#benchmarks), plus every configuration `ankerl::unordered_dense` itself can be put in. Obviously I wrote both the map and the benchmark, so the bias is where you'd expect it. Every `unordered_dense` row is the latest release, 5.2.0, and everything is relative to its `ankerl::unordered_dense::map`: 1.00 is level with it, 2.00 is twice the cost. Raw numbers are in [bench_readme.csv](bench_readme.csv).
+The long version of the graphs in the [README](../README.md#benchmarks), plus every configuration `ankerl::unordered_dense` itself can be put in. Obviously I wrote both the map and the benchmark, so the bias is where you'd expect it. Every `unordered_dense` row is release 5.2.0, and everything is relative to its `ankerl::unordered_dense::map`: 1.00 is level with it, 2.00 is twice the cost. Raw numbers are in [bench_readme.csv](bench_readme.csv).
 
 ![benchmark results, uint64_t keys](bench-readme-u64.svg)
 
@@ -83,7 +83,7 @@ Two plain arrays of 16M entries, no map anywhere, cycles per iteration, [scripts
 | all three | **442** | **439** |
 | all three, but the store goes to a fixed address | 75 | 80 |
 
-The reload waits for the store's address, which is as long as the cache miss behind it, and the division puts that wait on the way to the next iteration's misses. Remove any one of the three and it is gone. A map only decides how many registers its inlined insert takes from the caller, and so whether the caller's variables spill. Since [#310](https://github.com/martinus/unordered_dense/issues/310), on `main` and not in 5.2.0, everything an insert does after missing the home group is a call, to keep the caller's registers free. No map can promise that the caller's loop doesn't spill, though. If a lookup loop is much slower than its cache misses explain, look at the loop first: a key computed without a division, or a loop body small enough to keep its variables in registers, makes it go away.
+The reload waits for the store's address, which is as long as the cache miss behind it, and the division puts that wait on the way to the next iteration's misses. Remove any one of the three and it is gone. A map only decides how many registers its inlined insert takes from the caller, and so whether the caller's variables spill. Since [#310](https://github.com/martinus/unordered_dense/issues/310), released in 5.3.0 and so not in the charts' 5.2.0, everything an insert does after missing the home group is a call, to keep the caller's registers free. No map can promise that the caller's loop doesn't spill, though. If a lookup loop is much slower than its cache misses explain, look at the loop first: a key computed without a division, or a loop body small enough to keep its variables in registers, makes it go away.
 
 ## How the numbers were taken, and what they don't say
 

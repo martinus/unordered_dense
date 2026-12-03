@@ -11,7 +11,8 @@
 # your checkouts if they are elsewhere:
 #
 #   NANOBENCH_INCLUDE  directory holding third-party/nanobench.h, >= martinus/nanobench#189
-#                      (targetIntervalWidth; the vendored 4.6.0 does not have it)
+#                      (targetIntervalWidth; the vendored copy has it, so only set this to
+#                      use another one)
 #   ABSL_ROOT          an installed abseil: $ABSL_ROOT/include and $ABSL_ROOT/lib64/libabsl_*.a
 #   FOLLY_ROOT         a folly checkout; FOLLY_CONFIG a directory holding folly/folly-config.h
 #   EMHASH_INCLUDE     holding emhash/hash_table8.hpp and emilib/emihmap1.hpp
