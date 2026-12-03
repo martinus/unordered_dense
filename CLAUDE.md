@@ -5,11 +5,13 @@ under the grep phrase given.
 
 ## Load the skill before the work
 
-| before | load | it holds |
-|---|---|---|
-| any benchmark, A/B, perf profile, size sweep, speed or memory claim, edit to `scripts/ab/` or `test/bench/`, or optimization proposal | `benchmarking` (`.claude/skills/benchmarking/`) | the harness for each question, which way each harness prints its ratio, the measurement rules, the calibration constants, and `already-measured.md`, the list of closed ideas. Answering from memory has produced wrong numbers here more than once |
-| running `scripts/mutate/mutate.py`, editing `scripts/mutate/`, running or adding a fuzz target, touching `data/fuzz/` | `mutation-fuzzing` (`.claude/skills/mutation-fuzzing/`) | the commands, the verdicts, and the traps each tool has (a stale `bugs/` block disables the whole file; coverage minimization drops the hang input) |
-| "do the issues", "work the issues" | `issues` (`.claude/skills/issues/`) | the loop, the trust boundary, the PR mechanics |
+Answering a speed question from memory has produced wrong numbers here more than once.
+
+| before | load |
+|---|---|
+| any benchmark, A/B, perf profile, size sweep, speed or memory claim, edit to `scripts/ab/` or `test/bench/`, or optimization proposal | `benchmarking` |
+| running `scripts/mutate/mutate.py`, editing `scripts/mutate/`, running or adding a fuzz target, touching `data/fuzz/` | `mutation-fuzzing` |
+| "do the issues", "work the issues" | `issues` |
 
 ## The owner's requests, as phrased
 
@@ -47,7 +49,8 @@ under the grep phrase given.
   exits at once after a push, before any check exists), then merge only if every leg of
   `gh pr checks N` reads `pass` (34 legs since 2026-12-02); otherwise report. Read the tabular view:
   the JSON `conclusion` is `""` while pending, not null. A leg cancelled with "not acquired by
-  Runner" (macOS arm64 capacity, #394) never ran: re-run that leg, it is not a failure.
+  Runner" (macOS arm64 capacity, #394) never ran and is not a failure; `watch_ci.sh` re-runs it.
+  Run `gh pr checks N` before saying a PR's CI "is running": two such legs sat unnoticed (#392).
 - **A contributor's PR** (fork): its CI waits for the owner's approval (`watch_ci.sh` exits 2,
   "approval needed"); say so, never approve it yourself. Rebase it when `maintainerCanModify`:
   `git push --force-with-lease=<branch>:<their head sha> https://github.com/<user>/unordered_dense.git
@@ -56,8 +59,7 @@ under the grep phrase given.
   the first rebase-merges, `git rebase --onto origin/main <first> <second>`, force-push with lease,
   wait for the re-run. #269→#270.
 - One PR per issue; commit message per Templates.
-- `/simplify` after a PR is up; fix what it finds directly. It has caught a stale mutation block and
-  two claims that outran their evidence.
+- `/simplify` after a PR is up; fix what it finds directly.
 - Never bare `git stash` — other sessions share the stash. Prefer a WIP commit.
 - Do not edit a shell script while it runs (bash re-reads at the old offset).
 - Every measured result, negative ones included, goes into `notes/index-design.md` as an entry at
@@ -71,10 +73,10 @@ under the grep phrase given.
 ```sh
 CXX="ccache clang++" meson setup --buildtype release builddir/clang_release   # once; all benchmarking uses this
 CXX="ccache g++"     meson setup --buildtype release builddir/gcc_release     # the compiler that does not fold
-ninja -C builddir/clang_release && ./builddir/clang_release/test/udm-test   # every header change; ~920 cases, read the `test cases: N | N passed` line
+ninja -C builddir/clang_release && ./builddir/clang_release/test/udm-test   # every header change; ~950 cases, read the `test cases: N | N passed` line
 ./builddir/clang_release/test/udm-test -tc='huge_page*'                     # filter by test case glob
-python3 scripts/lint/all.py            # its clang-tidy is 22 here and flags existing code: expected; the other five must pass, and a ⚠️ SKIPPED clang-format checked nothing
-UNORDERED_DENSE_CLANG_TIDY=clang-tidy-18 scripts/lint/lint-clang-tidy.py 2>&1 | grep 'unordered_dense.h.*error:'   # CI's version: must print nothing (it fails parsing gcc 16's libstdc++ but still checks the header)
+python3 scripts/lint/all.py            # the local clang-tidy (23) flags existing code: expected; the others must pass, and a ⚠️ SKIPPED clang-format checked nothing
+UNORDERED_DENSE_CLANG_TIDY=clang-tidy-18 scripts/lint/lint-clang-tidy.py 2>&1 | grep 'include/ankerl/[^:]*\.h:.*error:'   # CI's version, every header since #400: must print nothing (it fails parsing gcc 16's libstdc++ but still checks the headers)
 clang-format -i <file>                 # version 21 pinned (pip install clang-format==21.1.8); the format linter's verdict is its exit code
 ```
 
