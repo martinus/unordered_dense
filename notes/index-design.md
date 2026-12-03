@@ -179,6 +179,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [A value container that grows with realloc (#391): a map build 1.5-2.4x faster with 72 byte pairs at every size and 1.1-1.2x with 16 byte pairs from a million entries, peak memory 0.76-0.83, from 4M entries within a few percent of reserving the values in advance; shipped as the opt-in `realloc_vector.h`, not as the default](#a-value-container-that-grows-with-realloc-391-a-map-build-15-24x-faster-with-72-byte-pairs-at-every-size-and-11-12x-with-16-byte-pairs-from-a-million-entries-peak-memory-076-083-from-4m-entries-within-a-few-percent-of-reserving-the-values-in-advance-shipped-as-the-opt-in-realloc_vectorh-not-as-the-default) · 2026-12-01 · kept
   - [`realloc_vector`'s growth is at the reserved ceiling for a single build, and its size-and-capacity layout trades a cheap `end()` for an unrolled iteration: clang iterates 16 byte pairs in 0.54 of `std::vector`'s cycles, and `find` + `!= end()` costs up to 6% more instructions (2-4% cycles); a `std::vector`-like three-pointer layout reads 0.998-1.003 of `std::vector` on everything but the growth](#realloc_vectors-growth-is-at-the-reserved-ceiling-for-a-single-build-and-its-size-and-capacity-layout-trades-a-cheap-end-for-an-unrolled-iteration-clang-iterates-16-byte-pairs-in-054-of-stdvectors-cycles-and-find---end-costs-up-to-6-more-instructions-2-4-cycles-a-stdvector-like-three-pointer-layout-reads-0998-1003-of-stdvector-on-everything-but-the-growth) · 2026-12-02 · kept
   - [`realloc_vector` reviewed before its merge: its iterator becomes a class and its growth keeps large elements off the stack, the fallback moves and destroys in one pass (string builds 1.014-1.020 of `std::vector`'s instructions to 0.997-0.999), and the growth re-counted on the final code matches the first measurement](#realloc_vector-reviewed-before-its-merge-its-iterator-becomes-a-class-and-its-growth-keeps-large-elements-off-the-stack-the-fallback-moves-and-destroys-in-one-pass-string-builds-1014-1020-of-stdvectors-instructions-to-0997-0999-and-the-growth-re-counted-on-the-final-code-matches-the-first-measurement) · 2026-12-02 · kept
+  - [`realloc_vector` timed on its final code on a quiet machine: map builds read within 0.01 of the first measurement under clang and within 0.03 under gcc, and the score's workloads are within 1% of `std::vector` except the builds the growth speeds up](#realloc_vector-timed-on-its-final-code-on-a-quiet-machine-map-builds-read-within-001-of-the-first-measurement-under-clang-and-within-003-under-gcc-and-the-scores-workloads-are-within-1-of-stdvector-except-the-builds-the-growth-speeds-up) · 2026-12-03 · kept
 - [Small tables](#small-tables)
   - [#331, counting into a small table under clang 11-12% behind 4.1.2: about one cycle per row of latency in the 16-slot group's compare, on a table whose first slot almost always hits; #329's sentinel takes 0.1-0.3 cycles of it under clang and all of it under gcc, and nothing tried closes the rest](#331-counting-into-a-small-table-under-clang-11-12-behind-412-about-one-cycle-per-row-of-latency-in-the-16-slot-groups-compare-on-a-table-whose-first-slot-almost-always-hits-329s-sentinel-takes-01-03-cycles-of-it-under-clang-and-all-of-it-under-gcc-and-nothing-tried-closes-the-rest) · 2026-09-27 · open
   - [Small maps, two variants from #304 prototyped and measured against `main` over 20000 maps of 1 to 32 entries: no index below eight entries makes a map of up to four entries 1.06-2.3x faster to build, 1.2-2.2x faster to destroy and its lookups 1.5-3.7x faster, but puts back the empty-table test #329 took out of every lookup; a two-group minimum index helps a one- or two-entry integer map 2-28% and builds 32 entries 1.17-1.61x slower; neither was kept](#small-maps-two-variants-from-304-prototyped-and-measured-against-main-over-20000-maps-of-1-to-32-entries-no-index-below-eight-entries-makes-a-map-of-up-to-four-entries-106-23x-faster-to-build-12-22x-faster-to-destroy-and-its-lookups-15-37x-faster-but-puts-back-the-empty-table-test-329-took-out-of-every-lookup-a-two-group-minimum-index-helps-a-one--or-two-entry-integer-map-2-28-and-builds-32-entries-117-161x-slower-neither-was-kept) · 2026-09-28 · rejected
@@ -4012,9 +4013,9 @@ The one place where the map knows early which stored keys it will hash is the re
 
 What the page size, the `segmented_map` container and the order of frees at teardown do to speed and memory. 2 MB pages are the largest measured lever left on the score (2.6-3.6%), but they belong to the allocator or the environment, not the map's code. Memory figures follow the same sawtooth as time, so quote them over an octave, never at one size.
 
-**Where it stands** (as of 2026-12-02)
+**Where it stands** (as of 2026-12-03)
 
-- The opt-in `realloc_vector.h` (#391) grows the values with `realloc`: a build 1.5-2.4x faster with 72 byte pairs at every size and 1.1-1.2x with 16 byte pairs from a million entries under glibc's own malloc settings, peak memory 0.76-0.83, from 4M entries (1M for 72 byte pairs) within a few percent of reserving the values in advance. Not the default: it has no allocator, and relocating a `std::pair` by bytes is outside the standard. A single build already matches the reserved ceiling (faults and kernel work within 4%). It keeps `std::vector`'s three pointers: with a size and a capacity instead, clang unrolled iteration (0.54 of `std::vector`'s cycles on 16 byte pairs) and `find` paid up to 6% more instructions for `end()` ([growth at the reserved ceiling](#realloc_vectors-growth-is-at-the-reserved-ceiling-for-a-single-build-and-its-size-and-capacity-layout-trades-a-cheap-end-for-an-unrolled-iteration-clang-iterates-16-byte-pairs-in-054-of-stdvectors-cycles-and-find---end-costs-up-to-6-more-instructions-2-4-cycles-a-stdvector-like-three-pointer-layout-reads-0998-1003-of-stdvector-on-everything-but-the-growth)). See [A value container that grows with realloc](#a-value-container-that-grows-with-realloc-391-a-map-build-15-24x-faster-with-72-byte-pairs-at-every-size-and-11-12x-with-16-byte-pairs-from-a-million-entries-peak-memory-076-083-from-4m-entries-within-a-few-percent-of-reserving-the-values-in-advance-shipped-as-the-opt-in-realloc_vectorh-not-as-the-default).
+- The opt-in `realloc_vector.h` (#391) grows the values with `realloc`: a build 1.5-2.4x faster with 72 byte pairs at every size and 1.1-1.2x with 16 byte pairs from a million entries under glibc's own malloc settings, peak memory 0.76-0.83, from 4M entries (1M for 72 byte pairs) within a few percent of reserving the values in advance; timed on the final code with clang and gcc, the score's other workloads within 1% of `std::vector` ([timed on its final code](#realloc_vector-timed-on-its-final-code-on-a-quiet-machine-map-builds-read-within-001-of-the-first-measurement-under-clang-and-within-003-under-gcc-and-the-scores-workloads-are-within-1-of-stdvector-except-the-builds-the-growth-speeds-up)). Not the default: it has no allocator, and relocating a `std::pair` by bytes is outside the standard. A single build already matches the reserved ceiling (faults and kernel work within 4%). It keeps `std::vector`'s three pointers: with a size and a capacity instead, clang unrolled iteration (0.54 of `std::vector`'s cycles on 16 byte pairs) and `find` paid up to 6% more instructions for `end()` ([growth at the reserved ceiling](#realloc_vectors-growth-is-at-the-reserved-ceiling-for-a-single-build-and-its-size-and-capacity-layout-trades-a-cheap-end-for-an-unrolled-iteration-clang-iterates-16-byte-pairs-in-054-of-stdvectors-cycles-and-find---end-costs-up-to-6-more-instructions-2-4-cycles-a-stdvector-like-three-pointer-layout-reads-0998-1003-of-stdvector-on-everything-but-the-growth)). See [A value container that grows with realloc](#a-value-container-that-grows-with-realloc-391-a-map-build-15-24x-faster-with-72-byte-pairs-at-every-size-and-11-12x-with-16-byte-pairs-from-a-million-entries-peak-memory-076-083-from-4m-entries-within-a-few-percent-of-reserving-the-values-in-advance-shipped-as-the-opt-in-realloc_vectorh-not-as-the-default).
 - `segmented_map` segments only the values since 5.0.0; the index still doubles beside itself (a 1.1 GB spike for 100M `uint64_t` pairs). Kept; `reserve()` removes the doubling. See [What `segmented_map` gives up in 5.0.0, found in review](#what-segmented_map-gives-up-in-500-found-in-review)
 - Memory per entry must be summarised over an octave: at 64 byte values `unordered_dense` and boost are a wash (118.3 against 118.5), at 8 bytes boost is ahead (32.6 against 29.2). See [Those memory figures are a point on the sawtooth](#those-memory-figures-are-a-point-on-the-sawtooth-and-the-octave-says-something-else).
 - The opt-in `huge_page_allocator` (#231) ships with a 2 MB threshold: integer builds 1.5-1.7x from 200000 entries (string builds 1.1-1.3x), churn 1.33x at 800000, nothing at 50000 except the string build. 16 MB segments on it are the fastest build measured for string keys and 64 byte values; for integers the vector on the allocator stays 6-11% ahead. `segmented_map` takes the segment size as a template parameter since #272. See [The opt-in huge page allocator](#the-opt-in-huge-page-allocator-measured-across-the-size-axis).
@@ -4524,13 +4525,78 @@ The same instruction counts as the previous entry, user instructions against the
 
 The one cell left off `std::vector` was building a map of strings, which are not relocatable and take the fallback: 1.0143 (clang) and 1.0201 (gcc). The fallback moved every element into the new block and then destroyed every old one, two passes; libstdc++ does both in one pass when the move cannot throw. Doing the same (only for a nothrow move, so a throwing copy still finds the old elements intact) takes it to 0.9967 and 0.9991; insert_erase and churn on strings read 0.998-1.003 before and after.
 
-The growth, re-counted with the container as it now stands (three pointers, the new element relocated by its bytes), one build per size in a fresh child, page faults summed over the octave: 1M 16 B 95746 (the first measurement's container 95740, `reserved` 100078), 4M 16 B 390316 (390317), 1M 72 B 191738 (191744), 4M 72 B 760623 (760623). User instructions of the build at 4M 16 B: 5318 M against `reserved`'s 5315 M. So the time ratios the first entry measured describe this code as far as counts can say; the times were not re-taken.
+The growth, re-counted with the container as it now stands (three pointers, the new element relocated by its bytes), one build per size in a fresh child, page faults summed over the octave: 1M 16 B 95746 (the first measurement's container 95740, `reserved` 100078), 4M 16 B 390316 (390317), 1M 72 B 191738 (191744), 4M 72 B 760623 (760623). User instructions of the build at 4M 16 B: 5318 M against `reserved`'s 5315 M. So the time ratios the first entry measured describe this code as far as counts can say; the times were not re-taken. **Later (2026-12-03):** re-taken on a quiet machine with clang and gcc, within 0.01 of the first entry under clang; see [`realloc_vector` timed on its final code](#realloc_vector-timed-on-its-final-code-on-a-quiet-machine-map-builds-read-within-001-of-the-first-measurement-under-clang-and-within-003-under-gcc-and-the-scores-workloads-are-within-1-of-stdvector-except-the-builds-the-growth-speeds-up).
 
 Also from the review: `realloc_vector` is declared relocatable itself (three pointers into its block); an out-of-memory test (`reserve(max_size())`, skipped under ASan and TSan, which abort on the request, and on 32 bit); `test/oldest_compiler/main.cpp` instantiates the container and a map on it, so gcc 7 and clang 5 build it; `doc/usage.md` shows how to specialize the trait and says that the index, unlike the values, still allocates through `std::allocator`.
 
 Mutation testing, `scripts/mutate/bugs/realloc-vector.txt` under ASan+UBSan: 16 mutants, 15 caught by a test and the growth by one by the timeout. Three are new: the large element back on the stack (caught by a 1 MB element grown on a thread with a 128 KB stack), the one-pass move without its destructor, and the one-pass move taken for a move that may throw.
 
 What this says and does not say. Counts, not times: the machine stayed at load 35. The 256 byte stack limit is a choice, not a measurement; above it a growth pays one malloc and free, next to a realloc that copies or remaps the whole block.
+
+### `realloc_vector` timed on its final code on a quiet machine: map builds read within 0.01 of the first measurement under clang and within 0.03 under gcc, and the score's workloads are within 1% of `std::vector` except the builds the growth speeds up
+
+*2026-12-03 · #391 · kept · Ryzen 9 7950X (load 2.2-2.4: one core spun by the user systemd, the runs pinned to core 2), clang 23.1.5 and gcc 16.2.1, glibc 2.44, THP `madvise`; `scripts/ab/realloc_vector.sh` (`AB_CORE=2`, glibc's settings) and `scripts/ab/realloc_vector_table.py` on cd7e84b; `scripts/ab/realloc_vector_score.cpp` with each workload timed in-process*
+
+The two entries before this one counted the final container but took no times, since the machine was at load 35. These are the times, on the container as #392 ships it (three pointers, the class iterator, the new element relocated by its bytes, the one-pass fallback). A first attempt at them was discarded: another job finished on the machine while gcc's half ran.
+
+Build + destroy, ratio to `vector`, below 1.00 is faster; `vector` in ns per entry. Median of three rounds (one at 16M), `build_one` out of line in every variant (below); the per-round ratios stay within 2%, except clang's 16 byte `segmented` at 250000 (0.774-0.821):
+
+| pair, compiler | variant | 250000 | 1M | 4M | 16M |
+|---|---|---|---|---|---|
+| 16 byte, clang | `vector` ns | 29.5 | 38.3 | 53.0 | 73.4 |
+| | `realloc` | 0.965 | 0.916 | 0.818 | 0.853 |
+| | `reserved` | 0.752 | 0.691 | 0.805 | 0.855 |
+| | `segmented` | 0.774 | 0.743 | 0.886 | 0.946 |
+| 16 byte, gcc | `vector` ns | 28.3 | 37.2 | 50.1 | 69.0 |
+| | `realloc` | 0.951 | 0.895 | 0.809 | 0.840 |
+| | `reserved` | 0.743 | 0.675 | 0.807 | 0.855 |
+| | `segmented` | 0.721 | 0.690 | 0.835 | 0.913 |
+| 72 byte, clang | `vector` ns | 91.6 | 103.0 | 122.2 | 142.6 |
+| | `realloc` | 0.412 | 0.537 | 0.611 | 0.651 |
+| | `reserved` | 0.153 | 0.576 | 0.608 | 0.656 |
+| | `segmented` | 0.580 | 0.593 | 0.664 | 0.716 |
+| 72 byte, gcc | `vector` ns | 90.4 | 101.7 | 119.7 | 140.4 |
+| | `realloc` | 0.394 | 0.528 | 0.604 | 0.638 |
+| | `reserved` | 0.142 | 0.566 | 0.606 | 0.645 |
+| | `segmented` | 0.556 | 0.565 | 0.638 | 0.685 |
+
+Peak RSS, same ratio, the same under both compilers: `realloc` 0.762-0.771 for 72 byte pairs and 0.798-0.831 for 16 byte pairs.
+
+Under both compilers `realloc` is within 1% of `reserved` from 4M on (1M for 72 byte pairs, where it is ahead). Below that `reserved` stays ahead with 16 byte pairs (0.68-0.69 at 1M against 0.90-0.92), the repeated build and destroy the previous entry traced to malloc trimming the heap.
+
+**The first take of this table had a harness bug, found because gcc's `reserved` read far ahead of `realloc` where clang's did not** (16 byte pairs at 4M: 0.723 against 0.824). The growth was not it: at 4M 16 B, user instructions were 9234 M for `realloc` and 9003 M for `reserved` and kernel cycles equal, but user cycles 7.73 G against 6.50 G. `perf record` showed a different inlining: gcc inlined `build_one` into the timing lambda, which also holds the `rss` path, for `vector` and `realloc`, and not for `reserved`, whose `reserve` made it larger. Only where `build_one` kept a frame of its own did gcc inline the insert's miss path into the loop; in the other two every insert called `find_or_place_miss` out of line (41% of the cycles, its hottest instructions the frame setup and spills behind the index group's load, against 11% otherwise). Marking `build_one` `noinline` in every variant, gcc, 16 byte pairs at 4M, user cycles and instructions:
+
+| variant | `build_one` inlined where gcc chose | `build_one` noinline |
+|---|---|---|
+| `vector` | 8310 M cycles, 9941 M instructions | 7285 M, 9510 M |
+| `realloc` | 7742 M, 9234 M | 6615 M, 8911 M |
+| `reserved` | 6517 M, 9003 M | 6510 M, 9003 M |
+
+The slow shape was not the container's: it cost the `std::vector` map as much (55.2 against 50.3 ns per entry at 4M, both binaries in the same three rounds). `realloc_vector.cpp` marks `build_one` `noinline` since, and the table above is the clean rerun; clang's numbers moved by at most 0.01 between the two takes.
+
+The score's five workloads on `map<K, V, hash<K>, equal_to<K>, realloc_vector<pair<K, V>>>` against the same map on `std::vector`. Each workload timed in-process in a copy of `realloc_vector_score.cpp`: one call, then max(7, 0.3 s / that call) more, median call; the two binaries alternate, seven rounds. Time ratio `realloc_vector`/`std::vector`, below 1.00 is faster, median of the rounds (min-max); checksums per call identical:
+
+| map, workload | `std::vector` ms | clang | gcc |
+|---|---|---|---|
+| u64 insert_erase | 92 | 0.995 (0.991-1.006) | 0.995 (0.991-0.999) |
+| u64 iterate | 6.9 | 0.999 (0.996-1.021) | 0.999 (0.978-1.005) |
+| u64 build | 2.2 | 1.016 (0.993-1.065) | 0.901 (0.891-0.904) |
+| u64 churn | 10.0 | 1.002 (0.978-1.011) | 0.976 (0.916-0.981) |
+| u64 find_50 | 64 | 1.000 (0.990-1.047) | 1.001 (0.995-1.005) |
+| str insert_erase | 257 | 0.992 (0.985-0.999) | 0.999 (0.997-1.006) |
+| str iterate | 8.5 | 0.999 (0.999-1.000) | 1.000 (0.999-1.031) |
+| str build | 10.7 | 1.013 (0.994-1.030) | 0.999 (0.965-1.012) |
+| str churn | 34 | 0.999 (0.990-1.001) | 0.995 (0.967-1.002) |
+| str find_50 | 236 | 1.010 (1.007-1.038) | 0.997 (0.961-1.006) |
+| big insert_erase | 96 | 1.001 (1.000-1.006) | 0.991 (0.988-1.001) |
+| big iterate | 12.7 | 0.999 (0.997-1.007) | 0.999 (0.996-1.001) |
+| big build | 3.4 | 0.861 (0.850-0.881) | 0.855 (0.837-0.907) |
+| big churn | 11.1 | 1.011 (1.001-1.018) | 0.988 (0.983-1.053) |
+| big find_50 | 67 | 1.007 (1.003-1.015) | 0.989 (0.983-0.997) |
+
+What this says. The build ratios of the first entry hold for the final code, gcc reads the same within 0.03, and under both compilers a single build with `realloc` is at the reserved ceiling from 4M entries. On the score's workloads the container is `std::vector` within about 1% everywhere but the build: 0.86 with 72 byte values under both compilers and 0.90 with 16 byte pairs under gcc, which is the growth. The scored builds run under `tame_allocator()`, so no block is `mremap`ed there; the gain is the elements not being moved.
+
+What it does not say. Clang's u64 build reads 1.016 over a 0.993-1.065 spread, on a 2.2 ms call, against 0.953 of `std::vector`'s instructions in the earlier entry; it is not a result either way. clang's str find_50 at 1.010 (1.007-1.038) is a time difference the instruction count (1.0003) does not have, so layout or drift, not code. glibc only, one map per process. The score's workloads below were timed in their own harness, which has no `build_one`, and were not affected.
 
 ## Small tables
 

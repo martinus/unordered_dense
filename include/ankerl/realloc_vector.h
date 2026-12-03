@@ -204,13 +204,13 @@ public:
 // mmap threshold is grown by mremap, which moves the pages instead of copying and faulting in new
 // ones, and a smaller block is often grown in place. A map build + destroy measured against the
 // same map on std::vector, Ryzen 9 7950X, clang 23, glibc's default malloc settings, time ratio
-// (below 1 is faster): 16 byte pairs 0.98 at 250000 entries, 0.91 at 1M, 0.82 at 4M, 0.85 at 16M;
-// 72 byte pairs 0.42, 0.54, 0.61, 0.65; taken on this container's first version, and the growth's
-// page faults and instructions re-counted on this one match. Peak memory 0.76-0.83, because the old and the new block do
-// not have to exist at the same time. From 4M entries (1M for the 72 byte pairs) that is within a
-// few percent of reserving the values in advance (notes/index-design.md, "A value container that
-// grows with realloc"). Lookups and iteration run std::vector's code: the score's find and
-// iterate workloads within 0.998-1.001 of its instructions, under clang and gcc
+// (below 1 is faster): 16 byte pairs 0.97 at 250000 entries, 0.92 at 1M, 0.82 at 4M, 0.85 at 16M;
+// 72 byte pairs 0.41, 0.54, 0.61, 0.65; gcc 16 within 0.03 of each. Peak memory 0.76-0.83, because
+// the old and the new block do not have to exist at the same time. From 4M entries (1M for the 72
+// byte pairs) that is within a few percent of reserving the values in advance (notes/index-design.md,
+// "A value container that grows with realloc", and "realloc_vector timed on its final code").
+// Lookups and iteration run std::vector's code: the score's find and iterate workloads within
+// 0.998-1.001 of its instructions and within 1% of its time, under clang and gcc
 // (notes/index-design.md, "realloc_vector's growth is at the reserved ceiling").
 //
 // What it does not do. It allocates with malloc and never with an allocator, because the allocator

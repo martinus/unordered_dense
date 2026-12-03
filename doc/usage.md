@@ -885,14 +885,13 @@ It only changes how the values grow, so it is worth something for a map that is 
 `reserve()`. With glibc, a block past the mmap threshold grows by `mremap`, which moves the pages
 instead of copying the values into freshly faulted ones, and a smaller block often grows in place.
 Build + destroy time against the same map on `std::vector`, below 1 is faster (Ryzen 9 7950X,
-clang 23, glibc with its default malloc settings, each an average over an octave of sizes; taken
-on the container's first version, and its page faults and instructions re-counted on this one
-match):
+clang 23, glibc with its default malloc settings, each an average over an octave of sizes; gcc 16
+reads within 0.03 of each):
 
 | entries | 16 byte pair | 72 byte pair |
 |---|---|---|
-| 250000 | 0.98 | **0.42** |
-| 1M | 0.91 | **0.54** |
+| 250000 | 0.97 | **0.41** |
+| 1M | 0.92 | **0.54** |
 | 4M | 0.82 | **0.61** |
 | 16M | 0.85 | **0.65** |
 
@@ -901,7 +900,7 @@ advance; `segmented_map`, which never moves its values, builds 16 byte pairs fas
 memory goes down to 0.76-0.83, because the old and the new block do not have to exist at the same
 time. Lookups and iteration run the same code as on a `std::vector`: the values are as contiguous
 and the container keeps the same three pointers, so the score's find and iterate workloads run
-within 0.998-1.001 of the instructions under clang and gcc.
+within 0.998-1.001 of the instructions and within 1% of the time under clang and gcc.
 
 * **Only a relocatable type is grown with `realloc`.** `ankerl::unordered_dense::is_trivially_relocatable<T>`
   is true for a trivial move constructor and a trivial destructor. That includes `std::pair` of
