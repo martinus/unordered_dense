@@ -72,7 +72,12 @@ auto octave_size(std::size_t base, std::size_t i) -> std::size_t {
     return static_cast<std::size_t>(static_cast<double>(base) * std::pow(2.0, static_cast<double>(i) / 5.0));
 }
 
-void build_one(map_t& m, pools<one_key> const& p) {
+// Out of line in every variant, so that each gets the same inlining around its insert loop.
+// Without it gcc inlined this into the timing lambda for `vector` and `realloc` but not for
+// `reserved` (its reserve made it too large), and only there inlined the insert's miss path: the
+// other two read 9-16% slower at 4M for that alone (notes/index-design.md, "realloc_vector timed
+// on its final code").
+ANKERL_UNORDERED_DENSE_NOINLINE void build_one(map_t& m, pools<one_key> const& p) {
 #if UDM_RV_VARIANT == 3
     auto v = std::vector<pair_t>();
     v.reserve(p.present.size());
