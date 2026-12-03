@@ -529,9 +529,11 @@ jobs:
         env:
           CXX: ${{ matrix.cxx }}
       - run: cmake --build build --verbose
-      # The example is the only consumer of the module, so running it is the only thing that
-      # says the module actually works.
+      # The example and module_test are the module's only consumers, so running them is the only
+      # thing that says the module actually works. module_test names every public type and enum.
       - run: ./build/example
+        shell: bash
+      - run: ./build/module_test
         shell: bash
 
   # CMakeLists.txt is what most consumers actually use, and nothing else in CI configures it
