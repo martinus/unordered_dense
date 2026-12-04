@@ -635,11 +635,17 @@ within 0.998-1.001 of the instructions and within 1% of the time under clang and
   such types, which `std::is_trivially_copyable` does not, because its assignment operators are
   user-provided and relocation never assigns. The standard only promises byte copies for trivially
   copyable types, so for a pair this is formally outside it; boost's flat map and folly's
-  `fbvector` make the same assumption. Any other type grows the way `std::vector` grows, with
-  `move_if_noexcept`, and `std::string` is one of them. A `realloc_vector` is relocatable itself.
+  `fbvector` make the same assumption. The trait also says yes for `std::tuple`, `std::optional`,
+  `std::variant` and `std::array` of relocatable types, for `std::unique_ptr` with a relocatable
+  deleter, and for `std::shared_ptr` and `std::weak_ptr`. Any other type grows the way
+  `std::vector` grows, with `move_if_noexcept`, and `std::string` and `std::vector` are among them:
+  libstdc++'s `std::string` points into itself, and in MSVC's debug builds or under
+  `_GLIBCXX_DEBUG` a container has bookkeeping that points back at it. A `realloc_vector` is
+  relocatable itself.
 * **Specialize the trait for a type of your own** that does not point into itself and whose move
-  plus destructor amount to a byte copy, one holding a `std::unique_ptr` say. The pair a
-  `realloc_map` stores is then relocatable too:
+  plus destructor amount to a byte copy, one holding a `std::unique_ptr` say. A class that
+  declares `using IsRelocatable = std::true_type;`, as folly asks for, needs no specialization.
+  The pair a `realloc_map` stores is then relocatable too:
 
   ```cpp
   struct handle {

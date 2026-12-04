@@ -1,9 +1,14 @@
 #include <ankerl/realloc_vector.h>
 #include <ankerl/unordered_dense.h>
 
+#include <array>
 #include <cstdio>
+#include <memory>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
+#include <variant>
 
 // Compiled by the "Oldest compiler" CI legs, clang 5 and gcc 7, outside the meson suite: doctest
 // and the unit tests need a newer compiler than the header does. What breaks there is the header
@@ -29,6 +34,11 @@ template class ud::realloc_vector<std::pair<int, int>>;
 template class ud::realloc_vector<std::string>;
 template class ud::detail::
     table<int, int, ud::hash<int>, std::equal_to<int>, ud::realloc_vector<std::pair<int, int>>, ud::bucket_type::group>;
+// the trait's specializations for the standard library: fold expressions and the unique_ptr pointer
+static_assert(ud::is_trivially_relocatable_v<std::tuple<int, std::unique_ptr<int>, std::optional<std::shared_ptr<int>>>>);
+static_assert(ud::is_trivially_relocatable_v<std::variant<int, std::weak_ptr<int>>>);
+static_assert(ud::is_trivially_relocatable_v<std::array<std::unique_ptr<int>, 2>>);
+static_assert(!ud::is_trivially_relocatable_v<std::variant<int, std::string>>);
 
 auto main() -> int {
     // keys past 192 bytes take the long path of hash_bytes
