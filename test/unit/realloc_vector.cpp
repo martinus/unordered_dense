@@ -8,12 +8,15 @@
 #include <cstddef> // for size_t
 #include <cstdint> // for uint64_t
 #include <iterator>
-#include <memory> // for unique_ptr
+#include <memory> // for unique_ptr, shared_ptr, weak_ptr
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility> // for pair, move
+#include <variant>
 #include <vector>
 
 #if defined(__linux__)
@@ -44,8 +47,64 @@ static_assert(ud::is_trivially_relocatable_v<std::uint64_t>);
 static_assert(ud::is_trivially_relocatable_v<std::pair<int, double>>);
 static_assert(!ud::is_trivially_relocatable_v<std::string>);
 static_assert(!ud::is_trivially_relocatable_v<std::pair<std::string, int>>);
-static_assert(!ud::is_trivially_relocatable_v<std::unique_ptr<int>>);
 static_assert(!ud::is_trivially_relocatable_v<counter::obj>);
+
+// The standard library types that are relocatable because of what they hold, and are not by the
+// default rule: their move constructor or destructor is not trivial.
+static_assert(!std::is_trivially_move_constructible_v<std::unique_ptr<int>>);
+static_assert(ud::is_trivially_relocatable_v<std::unique_ptr<int>>);
+static_assert(ud::is_trivially_relocatable_v<std::unique_ptr<int[]>>);
+static_assert(ud::is_trivially_relocatable_v<std::shared_ptr<int>>);
+static_assert(ud::is_trivially_relocatable_v<std::weak_ptr<std::string>>);
+static_assert(ud::is_trivially_relocatable_v<std::tuple<>>);
+static_assert(ud::is_trivially_relocatable_v<std::tuple<int, std::unique_ptr<int>, std::shared_ptr<int>>>);
+static_assert(ud::is_trivially_relocatable_v<std::optional<std::unique_ptr<int>>>);
+static_assert(ud::is_trivially_relocatable_v<std::variant<int, std::shared_ptr<int>>>);
+static_assert(ud::is_trivially_relocatable_v<std::array<std::unique_ptr<int>, 3>>);
+static_assert(ud::is_trivially_relocatable_v<std::pair<std::uint64_t, std::optional<std::tuple<std::shared_ptr<int>>>>>);
+// one element that is not relocatable makes the whole not relocatable
+static_assert(!ud::is_trivially_relocatable_v<std::tuple<int, std::string>>);
+static_assert(!ud::is_trivially_relocatable_v<std::optional<std::string>>);
+static_assert(!ud::is_trivially_relocatable_v<std::variant<int, std::string>>);
+static_assert(!ud::is_trivially_relocatable_v<std::array<std::string, 2>>);
+static_assert(!ud::is_trivially_relocatable_v<std::tuple<std::shared_ptr<int>, counter::obj>>);
+// arrays: the element type of neither a container nor a pair; a class holding one is asked as a whole
+static_assert(!ud::is_trivially_relocatable_v<int[1]>);
+
+// A deleter whose move is user-provided keeps its unique_ptr from being relocated; one held by
+// reference is a pointer.
+struct rv_deleter {
+    rv_deleter() = default;
+    rv_deleter(rv_deleter&& /*other*/) noexcept {}
+    rv_deleter(rv_deleter const&) = default;
+    auto operator=(rv_deleter&&) noexcept -> rv_deleter& = default;
+    auto operator=(rv_deleter const&) -> rv_deleter& = default;
+    ~rv_deleter() = default;
+    void operator()(int* p) const noexcept {
+        delete p; // NOLINT(cppcoreguidelines-owning-memory)
+    }
+};
+static_assert(!ud::is_trivially_relocatable_v<rv_deleter>);
+static_assert(!ud::is_trivially_relocatable_v<std::unique_ptr<int, rv_deleter>>);
+static_assert(ud::is_trivially_relocatable_v<std::unique_ptr<int, rv_deleter&>>);
+
+// folly's spelling: a member alias, honoured when it is std::true_type and ignored otherwise.
+struct rv_folly_relocatable {
+    using IsRelocatable = std::true_type;
+    std::unique_ptr<int> p;
+    rv_folly_relocatable() = default;
+    rv_folly_relocatable(rv_folly_relocatable&& other) noexcept
+        : p(std::move(other.p)) {}
+    auto operator=(rv_folly_relocatable&&) noexcept -> rv_folly_relocatable& = default;
+    ~rv_folly_relocatable() = default;
+};
+struct rv_folly_not_relocatable {
+    using IsRelocatable = std::false_type;
+    std::string s;
+};
+static_assert(ud::is_trivially_relocatable_v<rv_folly_relocatable>);
+static_assert(ud::is_trivially_relocatable_v<std::pair<std::uint64_t, rv_folly_relocatable>>);
+static_assert(!ud::is_trivially_relocatable_v<rv_folly_not_relocatable>);
 static_assert(ud::is_trivially_relocatable_v<ud::realloc_vector<std::string>>);
 static_assert(ud::is_trivially_relocatable_v<std::pair<int, ud::realloc_vector<int>>>);
 
@@ -681,6 +740,46 @@ TEST_CASE("realloc_map_relocates_a_declared_mapped_type") {
         }
     }
     REQUIRE(rv_owner::live == 0);
+}
+
+TEST_CASE("realloc_map_relocates_standard_library_owners") {
+    // Each value owns heap memory through a smart pointer in a composite, so a relocation that ran a
+    // destructor at the old address, or one too few, is a double free or a leak under ASan, and a
+    // shared_ptr's count shows it everywhere.
+    using value_t =
+        std::tuple<std::unique_ptr<int>, std::optional<std::shared_ptr<int>>, std::variant<int, std::weak_ptr<int>>>;
+    static_assert(ud::is_trivially_relocatable_v<std::pair<std::uint64_t, value_t>>);
+    auto shared = std::make_shared<int>(42);
+    {
+        auto map = ud::realloc_map<std::uint64_t, value_t>();
+        for (int i = 0; i < 5000; ++i) {
+            map.try_emplace(static_cast<std::uint64_t>(i),
+                            std::make_unique<int>(i),
+                            std::optional<std::shared_ptr<int>>(shared),
+                            std::variant<int, std::weak_ptr<int>>(std::weak_ptr<int>(shared)));
+        }
+        REQUIRE(shared.use_count() == 5001);
+        for (int i = 0; i < 5000; i += 3) {
+            REQUIRE(map.erase(static_cast<std::uint64_t>(i)) == 1);
+        }
+        REQUIRE(shared.use_count() == static_cast<long>(map.size()) + 1);
+        for (auto const& [k, v] : map) {
+            REQUIRE(*std::get<0>(v) == static_cast<int>(k));
+            REQUIRE(std::get<1>(v)->get() == shared.get());
+            REQUIRE(std::get<1>(std::get<2>(v)).lock() == shared);
+        }
+    }
+    REQUIRE(shared.use_count() == 1);
+}
+
+TEST_CASE("realloc_vector_relocates_a_folly_declared_type") {
+    auto v = ud::realloc_vector<rv_folly_relocatable>();
+    for (int i = 0; i < 1000; ++i) {
+        v.emplace_back().p = std::make_unique<int>(i);
+    }
+    for (int i = 0; i < 1000; ++i) {
+        REQUIRE(*v[static_cast<std::size_t>(i)].p == i);
+    }
 }
 
 TEST_CASE("realloc_vector_of_an_incomplete_type") {

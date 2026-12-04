@@ -34,16 +34,20 @@
 // trick relies on something the standard does not promise (see is_trivially_relocatable below).
 #include "unordered_dense.h" // for the version namespace and ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS
 
+#include <array>       // for array
 #include <cstddef>     // for size_t, ptrdiff_t, max_align_t
 #include <cstdlib>     // for malloc, realloc, free, abort
 #include <cstring>     // for memcpy
 #include <functional>  // for equal_to
 #include <iterator>    // for distance, iterator_traits
 #include <limits>      // for numeric_limits
-#include <memory>      // for allocator, destroy_n, uninitialized_copy
+#include <memory>      // for allocator, destroy_n, uninitialized_copy, unique_ptr, shared_ptr, weak_ptr
 #include <new>         // for bad_alloc, placement new
+#include <optional>    // for optional
+#include <tuple>       // for tuple
 #include <type_traits> // for bool_constant, is_trivially_move_constructible_v, ...
 #include <utility>     // for move, forward, exchange, swap, pair
+#include <variant>     // for variant
 
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
 #    include <stdexcept> // for length_error
@@ -72,13 +76,35 @@ inline namespace ANKERL_UNORDERED_DENSE_NAMESPACE {
 //
 // Specialize it to true for a type of your own that holds no pointer into itself and whose move
 // constructor plus destructor are equivalent to a byte copy, e.g. a type that holds a
-// std::unique_ptr. Specializing it for a type where that is false is undefined behaviour that will
-// show up: libstdc++'s std::string with a short string points into itself, and is not relocatable.
-// A std::pair is relocatable when both its members are, so a specialization for the mapped type of
-// a realloc_map reaches the pair the map stores.
+// std::unique_ptr; or declare `using IsRelocatable = std::true_type;` in the class, folly's
+// spelling, which is honoured too. Declaring it for a type where that is false is undefined
+// behaviour that will show up: libstdc++'s std::string with a short string points into itself, and
+// is not relocatable.
+//
+// Below the trait, the standard library types whose relocatability follows from what they hold, on
+// every standard library and in every build mode: std::pair, std::tuple, std::optional,
+// std::variant and std::array when all of their elements are relocatable, std::unique_ptr when its
+// pointer and its deleter are, std::shared_ptr and std::weak_ptr always (two pointers, and nothing
+// points back at them). So a specialization for the mapped type of a realloc_map reaches the pair
+// the map stores. std::string and std::vector are deliberately not among them: libstdc++'s
+// std::string points into itself, and under MSVC's iterator debugging (_ITERATOR_DEBUG_LEVEL != 0)
+// or _GLIBCXX_DEBUG a container has a proxy or an iterator list that points back at it, so their
+// answer depends on the library and the build mode.
+namespace detail {
+
+template <class T, class = void>
+struct declares_relocatable : std::false_type {};
+
+template <class T>
+struct declares_relocatable<T, std::void_t<typename T::IsRelocatable>>
+    : std::is_same<typename T::IsRelocatable, std::true_type> {};
+
+} // namespace detail
+
 template <class T>
 struct is_trivially_relocatable
-    : std::bool_constant<std::is_trivially_move_constructible_v<T> && std::is_trivially_destructible_v<T>> {};
+    : std::bool_constant<(std::is_trivially_move_constructible_v<T> && std::is_trivially_destructible_v<T>) ||
+                         detail::declares_relocatable<T>::value> {};
 
 template <class T>
 inline constexpr bool is_trivially_relocatable_v = is_trivially_relocatable<T>::value;
@@ -86,6 +112,30 @@ inline constexpr bool is_trivially_relocatable_v = is_trivially_relocatable<T>::
 template <class A, class B>
 struct is_trivially_relocatable<std::pair<A, B>>
     : std::bool_constant<is_trivially_relocatable_v<A> && is_trivially_relocatable_v<B>> {};
+
+template <class... Ts>
+struct is_trivially_relocatable<std::tuple<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
+
+template <class T>
+struct is_trivially_relocatable<std::optional<T>> : std::bool_constant<is_trivially_relocatable_v<T>> {};
+
+template <class... Ts>
+struct is_trivially_relocatable<std::variant<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
+
+template <class T, std::size_t N>
+struct is_trivially_relocatable<std::array<T, N>> : std::bool_constant<is_trivially_relocatable_v<T>> {};
+
+// What libc++ itself declares: a unique_ptr is its pointer and its deleter.
+template <class T, class D>
+struct is_trivially_relocatable<std::unique_ptr<T, D>>
+    : std::bool_constant<is_trivially_relocatable_v<typename std::unique_ptr<T, D>::pointer> &&
+                         is_trivially_relocatable_v<D>> {};
+
+template <class T>
+struct is_trivially_relocatable<std::shared_ptr<T>> : std::true_type {};
+
+template <class T>
+struct is_trivially_relocatable<std::weak_ptr<T>> : std::true_type {};
 
 namespace detail {
 
@@ -625,9 +675,20 @@ private:
             // (a thread's, a coroutine's). Above that, one malloc per growth, beside a realloc that
             // remaps or copies the whole block.
             if constexpr (sizeof(T) <= max_stack_element_bytes) {
-                // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
-                alignas(T) std::byte storage[sizeof(T)];
-                return grow_relocating(new_capacity, storage, std::forward<Args>(args)...);
+                // A union and not `alignas(T) std::byte[sizeof(T)]`: with the byte array, gcc 16.2
+                // at -O3 crashes (internal compiler error in assign_temp) on a realloc_map whose
+                // mapped type is a std::unique_ptr, default-constructed into it by operator[].
+                union stack_element {
+                    stack_element() noexcept {}
+                    stack_element(stack_element const&) = delete;
+                    stack_element(stack_element&&) = delete;
+                    auto operator=(stack_element const&) -> stack_element& = delete;
+                    auto operator=(stack_element&&) -> stack_element& = delete;
+                    ~stack_element() {}
+                    T value;
+                };
+                auto storage = stack_element();
+                return grow_relocating(new_capacity, &storage.value, std::forward<Args>(args)...);
             } else {
                 auto const storage = heap_element();
                 return grow_relocating(new_capacity, storage.get(), std::forward<Args>(args)...);
