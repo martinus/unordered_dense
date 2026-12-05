@@ -4644,7 +4644,7 @@ The first gcc build of the suite stopped in `test/unit/unique_ptr.cpp` with an i
 
 Checked: clang and gcc release suites and ASan+UBSan (1163 cases), both compilers at 32 bit and with `-fno-exceptions` on a map of `unique_ptr` and of a tuple of smart pointers, gcc 7 and clang 5 (`test/oldest_compiler/main.cpp` asserts the fold-expression specializations), clang-tidy 18 on the headers.
 
-What this says and does not say. It widens which types grow by `realloc`; no build was timed with them. A value that owns heap memory allocates once per element, so the growth's share of its build is smaller than for the plain pairs the earlier entries measured, and the gain is expected to be smaller than theirs. gcc 16's crash was not reduced to a bug report.
+What this says and does not say. It widens which types grow by `realloc`; no build was timed with them. A value that owns heap memory allocates once per element, so the growth's share of its build is smaller than for the plain pairs the earlier entries measured, and the gain is expected to be smaller than theirs. **Later (2026-12-06):** reduced with cvise and by hand to 20 lines without includes: a member whose class has an empty base and a user-declared move constructor, value-initialized in a constructor that runs through placement new into a byte buffer, which is then `memcpy`d out. That crashes g++ 12.5 through 16.2 from `-O1` with `-std=c++17` or later, and 11.5 and older compile it. For this header's code it is a gcc 16 regression: g++ 16 crashes on the `unique_ptr` pair with libstdc++ 15 and 16, g++ 15 compiles both. Filed as [gcc bug 129338](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=129338), linked from the comment above the union.
 
 ## Small tables
 
