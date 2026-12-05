@@ -678,6 +678,8 @@ private:
                 // A union and not `alignas(T) std::byte[sizeof(T)]`: with the byte array, gcc 16.2
                 // at -O3 crashes (internal compiler error in assign_temp) on a realloc_map whose
                 // mapped type is a std::unique_ptr, default-constructed into it by operator[].
+                // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=129338 (g++ 12 to 16 on the reduced
+                // case, g++ 16 the first to reach it from std::unique_ptr).
                 union stack_element {
                     stack_element() noexcept {}
                     stack_element(stack_element const&) = delete;
