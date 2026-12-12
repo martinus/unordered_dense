@@ -3,12 +3,14 @@
 
 #include <array>
 #include <cstdio>
+#include <list>
 #include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <variant>
+#include <vector>
 
 // Compiled by the "Oldest compiler" CI legs, clang 5 and gcc 7, outside the meson suite: doctest
 // and the unit tests need a newer compiler than the header does. What breaks there is the header
@@ -28,9 +30,10 @@ template class ud::detail::table<std::string,
                                  ud::bucket_type::group_big>;
 template class ud::detail::
     table<int, void, ud::hash<int>, std::equal_to<int>, ud::segmented_vector<int>, ud::bucket_type::group>;
-// realloc_vector.h, an opt-in header: its container for a relocatable pair and for a string, which
-// take the two growth paths, and a map on it
+// realloc_vector.h, an opt-in header: its container for a relocatable pair and for a type that is
+// not relocatable in any library, which take the two growth paths, and a map on it
 template class ud::realloc_vector<std::pair<int, int>>;
+template class ud::realloc_vector<std::list<int>>;
 template class ud::realloc_vector<std::string>;
 template class ud::detail::
     table<int, int, ud::hash<int>, std::equal_to<int>, ud::realloc_vector<std::pair<int, int>>, ud::bucket_type::group>;
@@ -38,7 +41,9 @@ template class ud::detail::
 static_assert(ud::is_trivially_relocatable_v<std::tuple<int, std::unique_ptr<int>, std::optional<std::shared_ptr<int>>>>);
 static_assert(ud::is_trivially_relocatable_v<std::variant<int, std::weak_ptr<int>>>);
 static_assert(ud::is_trivially_relocatable_v<std::array<std::unique_ptr<int>, 2>>);
-static_assert(!ud::is_trivially_relocatable_v<std::variant<int, std::string>>);
+static_assert(!ud::is_trivially_relocatable_v<std::variant<int, std::list<int>>>);
+// libstdc++ 7 and libc++ 5, no debug mode: a vector is its pointers and its std::allocator
+static_assert(ud::is_trivially_relocatable_v<std::vector<int>>);
 
 auto main() -> int {
     // keys past 192 bytes take the long path of hash_bytes

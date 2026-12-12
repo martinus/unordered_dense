@@ -637,11 +637,19 @@ within 0.998-1.001 of the instructions and within 1% of the time under clang and
   copyable types, so for a pair this is formally outside it; boost's flat map and folly's
   `fbvector` make the same assumption. The trait also says yes for `std::tuple`, `std::optional`,
   `std::variant` and `std::array` of relocatable types, for `std::unique_ptr` with a relocatable
-  deleter, and for `std::shared_ptr` and `std::weak_ptr`. Any other type grows the way
-  `std::vector` grows, with `move_if_noexcept`, and `std::string` and `std::vector` are among them:
-  libstdc++'s `std::string` points into itself, and in MSVC's debug builds or under
-  `_GLIBCXX_DEBUG` a container has bookkeeping that points back at it. A `realloc_vector` is
-  relocatable itself.
+  deleter, and for `std::shared_ptr` and `std::weak_ptr`. `std::vector` and `std::basic_string`
+  depend on the library and the build, and both need a relocatable allocator (`std::allocator` is):
+
+  | | `std::vector` | `std::basic_string` |
+  |---|---|---|
+  | libstdc++ | yes, not under `_GLIBCXX_DEBUG` | never: a short string points into itself |
+  | libc++ | yes, not in the old debug mode | yes, not under AddressSanitizer |
+  | MSVC | with `_ITERATOR_DEBUG_LEVEL == 0` (a release build) | the same, and not under AddressSanitizer |
+
+  A debug mode that tracks iterators keeps bookkeeping that points back at the container, and
+  under AddressSanitizer a string's annotations can cover the buffer inside the object.
+  `std::string_view` is trivially copyable everywhere. Any other type grows the way `std::vector`
+  grows, with `move_if_noexcept`. A `realloc_vector` is relocatable itself.
 * **Specialize the trait for a type of your own** that does not point into itself and whose move
   plus destructor amount to a byte copy, one holding a `std::unique_ptr` say. A class that
   declares `using IsRelocatable = std::true_type;`, as folly asks for, needs no specialization.
@@ -671,6 +679,13 @@ within 0.998-1.001 of the instructions and within 1% of the time under clang and
   `assign()`, iterators, `shrink_to_fit()`), and the same exception guarantees.
 * **Measured with glibc on Linux only.** It is correct with any `malloc`, but jemalloc, mimalloc
   and Windows implement `realloc` in their own ways, and what it is worth there is not known.
+* **Building and destroying a large map over and over, whose elements allocate** (string keys,
+  vector values), can be 1.2-1.9x slower with glibc than `map`. `realloc` grows the values block in
+  place at the top of the heap, so destroying the map gives glibc a free top chunk past its trim
+  threshold, it returns the heap to the system, and the next build faults all of it in again.
+  `map` usually escapes because a small freed chunk happens to sit between its block and the top;
+  with glibc's tcache off it pays the same. Keep the heap with `mallopt(M_TOP_PAD, ...)` or
+  `mallopt(M_TRIM_THRESHOLD, ...)`, or `GLIBC_TUNABLES=glibc.malloc.top_pad=...`.
 
 `scripts/ab/realloc_vector.sh` measures it, and the numbers are in `notes/index-design.md`.
 

@@ -28,6 +28,15 @@ public:
         return m_measurements.size();
     }
 
+    // Bytes allocated and not yet handed back: zero once everything is freed exactly once.
+    [[nodiscard]] auto outstanding_bytes() const -> size_t {
+        auto sum = size_t{0};
+        for (auto m : m_measurements) {
+            sum += m; // wraps around for the frees, as sub() does
+        }
+        return sum;
+    }
+
     void reset() {
         m_measurements.clear();
     }
