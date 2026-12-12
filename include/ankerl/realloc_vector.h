@@ -44,10 +44,12 @@
 #include <memory>      // for allocator, destroy_n, uninitialized_copy, unique_ptr, shared_ptr, weak_ptr
 #include <new>         // for bad_alloc, placement new
 #include <optional>    // for optional
+#include <string>      // for basic_string
 #include <tuple>       // for tuple
 #include <type_traits> // for bool_constant, is_trivially_move_constructible_v, ...
 #include <utility>     // for move, forward, exchange, swap, pair
 #include <variant>     // for variant
+#include <vector>      // for vector
 
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
 #    include <stdexcept> // for length_error
@@ -86,10 +88,12 @@ inline namespace ANKERL_UNORDERED_DENSE_NAMESPACE {
 // std::variant and std::array when all of their elements are relocatable, std::unique_ptr when its
 // pointer and its deleter are, std::shared_ptr and std::weak_ptr always (two pointers, and nothing
 // points back at them). So a specialization for the mapped type of a realloc_map reaches the pair
-// the map stores. std::string and std::vector are deliberately not among them: libstdc++'s
-// std::string points into itself, and under MSVC's iterator debugging (_ITERATOR_DEBUG_LEVEL != 0)
-// or _GLIBCXX_DEBUG a container has a proxy or an iterator list that points back at it, so their
-// answer depends on the library and the build mode.
+// the map stores.
+//
+// std::vector and std::basic_string depend on the library and the build mode: they are relocatable
+// where nothing points back at them (detail::std_vector_relocates and detail::std_string_relocates
+// below say where) and their allocator and its pointer are relocatable. libc++ 19 and later declare
+// both relocatable themselves (__trivially_relocatable).
 namespace detail {
 
 template <class T, class = void>
@@ -136,6 +140,57 @@ struct is_trivially_relocatable<std::shared_ptr<T>> : std::true_type {};
 
 template <class T>
 struct is_trivially_relocatable<std::weak_ptr<T>> : std::true_type {};
+
+// Empty, but libstdc++ writes its copy constructor and destructor itself, so the default rule would
+// say no, and with it to every std::vector and std::basic_string.
+template <class T>
+struct is_trivially_relocatable<std::allocator<T>> : std::true_type {};
+
+namespace detail {
+
+// The three libraries by name, so that one this was never checked against says no. A debug mode
+// that tracks iterators keeps a list or a proxy that points back at the container: _GLIBCXX_DEBUG,
+// libc++'s old debug mode (gone in libc++ 17, and libc++ 15 and 16 can turn it on in __config_site,
+// which the includes above have read), MSVC's _ITERATOR_DEBUG_LEVEL != 0 (a debug build's default).
+#if (defined(__GLIBCXX__) || defined(_LIBCPP_VERSION) || defined(_MSVC_STL_VERSION)) && !defined(_GLIBCXX_DEBUG) && \
+    !defined(_LIBCPP_DEBUG) && !defined(_LIBCPP_ENABLE_DEBUG_MODE) &&                                               \
+    !(defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL != 0)
+inline constexpr bool std_vector_relocates = true;
+#else
+inline constexpr bool std_vector_relocates = false;
+#endif
+
+// libstdc++'s string points into itself whenever it is short. Under AddressSanitizer a string's
+// annotations can cover a short string's buffer, which is inside the object, and only its destructor
+// unpoisons it: libc++ 19 to 21 declare basic_string not relocatable under ASan for that reason
+// (libc++ 23 annotates only a long string's heap block), and MSVC's is left out the same way,
+// unchecked. std::vector's annotations are on its heap block, which a relocation does not touch.
+// Two #if for clang's ASan: gcc 7's preprocessor rejects `defined(__has_feature) && __has_feature(x)`.
+#if (!defined(_LIBCPP_VERSION) && !defined(_MSVC_STL_VERSION)) || defined(__SANITIZE_ADDRESS__)
+inline constexpr bool std_string_relocates = false;
+#elif defined(__has_feature)
+#    if __has_feature(address_sanitizer)
+inline constexpr bool std_string_relocates = false;
+#    else
+inline constexpr bool std_string_relocates = std_vector_relocates;
+#    endif
+#else
+inline constexpr bool std_string_relocates = std_vector_relocates;
+#endif
+
+template <class A>
+inline constexpr bool allocator_relocates =
+    is_trivially_relocatable_v<A> && is_trivially_relocatable_v<typename std::allocator_traits<A>::pointer>;
+
+} // namespace detail
+
+template <class T, class A>
+struct is_trivially_relocatable<std::vector<T, A>>
+    : std::bool_constant<detail::std_vector_relocates && detail::allocator_relocates<A>> {};
+
+template <class C, class Tr, class A>
+struct is_trivially_relocatable<std::basic_string<C, Tr, A>>
+    : std::bool_constant<detail::std_string_relocates && detail::allocator_relocates<A>> {};
 
 namespace detail {
 

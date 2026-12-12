@@ -1,18 +1,21 @@
 #include <ankerl/realloc_vector.h>
 #include <ankerl/unordered_dense.h>
 
+#include <app/counting_allocator.h>
 #include <app/doctest.h>
 
 #include <algorithm> // for max
 #include <array>
-#include <cstddef> // for size_t
-#include <cstdint> // for uint64_t
+#include <cstddef>    // for size_t
+#include <cstdint>    // for uint64_t
+#include <functional> // for less, less_equal
 #include <iterator>
 #include <memory> // for unique_ptr, shared_ptr, weak_ptr
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility> // for pair, move
@@ -22,6 +25,28 @@
 #if defined(__linux__)
 #    include <climits> // for PTHREAD_STACK_MIN
 #    include <pthread.h>
+#endif
+
+// Two #if for clang's sanitizers: gcc 7's preprocessor rejects `defined(__has_feature) && ...`.
+#if defined(__SANITIZE_ADDRESS__)
+#    define RV_ASAN 1
+#elif defined(__has_feature)
+#    if __has_feature(address_sanitizer)
+#        define RV_ASAN 1
+#    endif
+#endif
+#if !defined(RV_ASAN)
+#    define RV_ASAN 0
+#endif
+#if defined(__SANITIZE_THREAD__)
+#    define RV_TSAN 1
+#elif defined(__has_feature)
+#    if __has_feature(thread_sanitizer)
+#        define RV_TSAN 1
+#    endif
+#endif
+#if !defined(RV_TSAN)
+#    define RV_TSAN 0
 #endif
 
 // The container on its own: which types it relocates, both growth paths, the guarantees it shares
@@ -45,9 +70,10 @@ static_assert(!std::is_trivially_copyable_v<rv_pair_u64>);
 #endif
 static_assert(ud::is_trivially_relocatable_v<std::uint64_t>);
 static_assert(ud::is_trivially_relocatable_v<std::pair<int, double>>);
-static_assert(!ud::is_trivially_relocatable_v<std::string>);
-static_assert(!ud::is_trivially_relocatable_v<std::pair<std::string, int>>);
 static_assert(!ud::is_trivially_relocatable_v<counter::obj>);
+static_assert(!ud::is_trivially_relocatable_v<std::pair<counter::obj, int>>);
+// trivially copyable in every library, so the default rule takes it
+static_assert(ud::is_trivially_relocatable_v<std::string_view>);
 
 // The standard library types that are relocatable because of what they hold, and are not by the
 // default rule: their move constructor or destructor is not trivial.
@@ -63,13 +89,62 @@ static_assert(ud::is_trivially_relocatable_v<std::variant<int, std::shared_ptr<i
 static_assert(ud::is_trivially_relocatable_v<std::array<std::unique_ptr<int>, 3>>);
 static_assert(ud::is_trivially_relocatable_v<std::pair<std::uint64_t, std::optional<std::tuple<std::shared_ptr<int>>>>>);
 // one element that is not relocatable makes the whole not relocatable
-static_assert(!ud::is_trivially_relocatable_v<std::tuple<int, std::string>>);
-static_assert(!ud::is_trivially_relocatable_v<std::optional<std::string>>);
-static_assert(!ud::is_trivially_relocatable_v<std::variant<int, std::string>>);
-static_assert(!ud::is_trivially_relocatable_v<std::array<std::string, 2>>);
+static_assert(!ud::is_trivially_relocatable_v<std::tuple<int, counter::obj>>);
+static_assert(!ud::is_trivially_relocatable_v<std::optional<counter::obj>>);
+static_assert(!ud::is_trivially_relocatable_v<std::variant<int, counter::obj>>);
+static_assert(!ud::is_trivially_relocatable_v<std::array<counter::obj, 2>>);
 static_assert(!ud::is_trivially_relocatable_v<std::tuple<std::shared_ptr<int>, counter::obj>>);
 // arrays: the element type of neither a container nor a pair; a class holding one is asked as a whole
 static_assert(!ud::is_trivially_relocatable_v<int[1]>);
+
+// std::vector and std::basic_string, what each library is expected to say, written out here and not
+// read from the header's conditions. Neither depends on the element type, only on the allocator.
+[[maybe_unused]] constexpr bool rv_asan = RV_ASAN != 0;
+#if defined(_LIBCPP_VERSION)
+// no leg builds libc++'s old debug mode; libc++ 19 to 21 say no to a string under ASan themselves
+constexpr bool rv_vector_relocates = true;
+constexpr bool rv_string_relocates = !rv_asan;
+#elif defined(_MSVC_STL_VERSION)
+// a meson debug build has _ITERATOR_DEBUG_LEVEL 2, a release build 0
+constexpr bool rv_vector_relocates = _ITERATOR_DEBUG_LEVEL == 0;
+constexpr bool rv_string_relocates = rv_vector_relocates && !rv_asan;
+#elif defined(_GLIBCXX_DEBUG)
+constexpr bool rv_vector_relocates = false;
+constexpr bool rv_string_relocates = false;
+#else
+// libstdc++: a short string points into itself
+constexpr bool rv_vector_relocates = true;
+constexpr bool rv_string_relocates = false;
+#endif
+static_assert(ud::is_trivially_relocatable_v<std::allocator<int>>);
+static_assert(ud::is_trivially_relocatable_v<std::vector<int>> == rv_vector_relocates);
+static_assert(ud::is_trivially_relocatable_v<std::vector<counter::obj>> == rv_vector_relocates);
+static_assert(ud::is_trivially_relocatable_v<std::vector<int, counting_allocator<int>>> == rv_vector_relocates);
+static_assert(ud::is_trivially_relocatable_v<std::string> == rv_string_relocates);
+static_assert(ud::is_trivially_relocatable_v<std::wstring> == rv_string_relocates);
+static_assert(ud::is_trivially_relocatable_v<std::pair<std::string, std::vector<int>>> ==
+              (rv_string_relocates && rv_vector_relocates));
+#if defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 190000
+// libc++'s own answer, an independent check: never relocate what libc++ would not.
+static_assert(!ud::is_trivially_relocatable_v<std::string> || std::__libcpp_is_trivially_relocatable<std::string>::value);
+static_assert(!ud::is_trivially_relocatable_v<std::vector<int>> ||
+              std::__libcpp_is_trivially_relocatable<std::vector<int>>::value);
+#endif
+
+// An allocator whose move is user-provided keeps its container from being relocated. Only named,
+// never used, so it needs no allocate.
+template <class T>
+struct rv_allocator {
+    using value_type = T;
+    rv_allocator() = default;
+    rv_allocator(rv_allocator const& /*other*/) noexcept {}
+    rv_allocator(rv_allocator&& /*other*/) noexcept {}
+    auto operator=(rv_allocator const&) noexcept -> rv_allocator& = default;
+    auto operator=(rv_allocator&&) noexcept -> rv_allocator& = default;
+    ~rv_allocator() = default;
+};
+static_assert(!ud::is_trivially_relocatable_v<std::vector<int, rv_allocator<int>>>);
+static_assert(!ud::is_trivially_relocatable_v<std::basic_string<char, std::char_traits<char>, rv_allocator<char>>>);
 
 // A deleter whose move is user-provided keeps its unique_ptr from being relocated; one held by
 // reference is a pointer.
@@ -167,7 +242,7 @@ static_assert(ud::is_trivially_relocatable_v<rv_owner>);
 // The pair a realloc_map stores is relocatable when both its members are, so the specialization
 // above reaches the map.
 static_assert(ud::is_trivially_relocatable_v<std::pair<std::uint64_t, rv_owner>>);
-static_assert(!ud::is_trivially_relocatable_v<std::pair<std::uint64_t, std::string>>);
+static_assert(!ud::is_trivially_relocatable_v<std::pair<std::uint64_t, counter::obj>>);
 
 // Named with itself incomplete, as a std::vector can be.
 struct rv_node {
@@ -555,14 +630,9 @@ TEST_CASE("realloc_vector_too_large") {
 
 // ASan and TSan abort on an allocation this size unless allocator_may_return_null is set, and a
 // 32-bit process might get the 2 GB it asks for.
-#    if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#    if RV_ASAN || RV_TSAN
 #        define RV_HUGE_ALLOCATION_FAILS 0
-#    elif defined(__has_feature)
-#        if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-#            define RV_HUGE_ALLOCATION_FAILS 0
-#        endif
-#    endif
-#    if !defined(RV_HUGE_ALLOCATION_FAILS)
+#    else
 #        define RV_HUGE_ALLOCATION_FAILS (SIZE_MAX > UINT32_MAX)
 #    endif
 
@@ -770,6 +840,58 @@ TEST_CASE("realloc_map_relocates_standard_library_owners") {
         }
     }
     REQUIRE(shared.use_count() == 1);
+}
+
+// What keeps libstdc++'s std::string out: a short one keeps its characters inside the object.
+TEST_CASE("realloc_vector_libstdcxx_string_points_into_itself") {
+#if defined(__GLIBCXX__) && _GLIBCXX_USE_CXX11_ABI
+    auto const s = std::string("short");
+    auto const* obj = static_cast<char const*>(static_cast<void const*>(&s));
+    REQUIRE(std::less_equal<>()(obj, s.data()));
+    REQUIRE(std::less<>()(s.data(), obj + sizeof(s))); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    REQUIRE_FALSE(ud::is_trivially_relocatable_v<std::string>);
+#endif
+}
+
+TEST_CASE("realloc_map_relocates_strings_and_vectors") {
+    // Short keys sit inside the string object and long ones on the heap; each value's vector holds
+    // its own key's length. Where the library's string or vector is relocatable (see the
+    // static_asserts at the top) the growth copies them by bytes, a relocation that ran a destructor
+    // or missed one is a double free or a leak under ASan, and a string that pointed into itself
+    // reads garbage.
+    auto key_of = [](int i) {
+        return i % 2 == 0 ? std::to_string(i) : std::string(40, 'k') + std::to_string(i);
+    };
+    auto counts = counts_for_allocator();
+    {
+        using vec_t = std::vector<int, counting_allocator<int>>;
+        auto map = ud::realloc_map<std::string, vec_t>();
+        for (int i = 0; i < 5000; ++i) {
+            auto key = key_of(i);
+            auto const n = key.size();
+            map.try_emplace(std::move(key), n, i, vec_t::allocator_type(&counts));
+        }
+        for (int i = 0; i < 5000; i += 3) {
+            REQUIRE(map.erase(key_of(i)) == 1);
+        }
+        REQUIRE(map.size() == 3333);
+        for (int i = 0; i < 5000; ++i) {
+            auto it = map.find(key_of(i));
+            if (i % 3 == 0) {
+                REQUIRE(it == map.end());
+                continue;
+            }
+            REQUIRE(it != map.end());
+            REQUIRE(it->second.size() == it->first.size());
+            REQUIRE(it->second.front() == i);
+            REQUIRE(it->second.back() == i);
+        }
+    }
+    // every byte handed back exactly once: a relocation that destroyed a vector twice or not at all
+    // leaves this off zero. Not a count of calls: MSVC's iterator debugging allocates a proxy through
+    // the same allocator, also on a move.
+    REQUIRE(counts.size() >= 2 * 5000);
+    REQUIRE(counts.outstanding_bytes() == 0);
 }
 
 TEST_CASE("realloc_vector_relocates_a_folly_declared_type") {

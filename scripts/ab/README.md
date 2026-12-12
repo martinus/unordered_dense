@@ -94,7 +94,7 @@ it before and after a timed run and keep both outputs with the numbers.
 | `AB_BUILD` | the build directory. Put it on disk, not on `/tmp`, which is tmpfs. |
 | `AB_CORE` | the core the measured process is pinned to |
 | `NANOBENCH_INCLUDE` | the directory holding `third-party/nanobench.h`; default `test/`, the vendored copy |
-| `AB_EXTRA_FLAGS` | `run.sh` only: appended to the compile line of both sides |
+| `AB_EXTRA_FLAGS` | `run.sh`: appended to the compile line of both sides; `realloc_vector.sh`: to every compile, e.g. `-stdlib=libc++` |
 
 **`AB_BUILD`.** These scripts stop when it is unset: `clear_sparse.sh`, `drift_variants.sh`,
 `erase_bulk.sh`, `find_segmented.sh`, `index_load.sh`, `load_factor.sh`, `mapped_view.sh`,
@@ -1251,14 +1251,18 @@ with `-n 100000 -r 1`. The numbers are in `notes/index-design.md`, "A map_view o
 
 ### A value container that grows with realloc (#391)
 
-    AB_CORE=2 AB_BUILD=/home/martinus/gra/x scripts/ab/realloc_vector.sh [-c clang++] [-k u64,big] [-a glibc,tame] [-b 250000,1000000,4000000,16000000] [-w buildfree,rss] [-r rounds] [-o ops per cell] [-v regex]
+    AB_CORE=2 AB_BUILD=/home/martinus/gra/x scripts/ab/realloc_vector.sh [-c clang++] [-k u64,big,str,vec] [-a glibc,tame] [-b 250000,1000000,4000000,16000000] [-w buildfree,rss] [-r rounds] [-o ops per cell] [-v regex] [-R rev]
     python3 scripts/ab/realloc_vector_table.py out.txt
 
 One binary per (element, malloc setting, variant): `vector` (the plain map), `realloc`
 (`realloc_map` from `include/ankerl/realloc_vector.h`), `segmented` (`segmented_map`, 4 KB
 segments) and `reserved` (the plain map whose value vector is reserved to the final size before the
 build, the ceiling of anything that only changes how the values grow). `-k` picks the element:
-`u64` (16 bytes) or `big` (72). `-a` picks the malloc settings: `glibc` leaves them alone, which is
+`u64` (16 bytes), `big` (72), `str` (the score's string keys) or `vec` (a one-element
+`std::vector<int>` per value). `-R <rev>` adds `realloc_base`, the same container against that
+revision's `include/`, for a change to which types it relocates (#410's string and vector run
+compared those two, strings with `AB_EXTRA_FLAGS=-stdlib=libc++` in a Fedora container, since
+libstdc++'s cannot relocate). `-a` picks the malloc settings: `glibc` leaves them alone, which is
 what a program gets, and makes every growing block past 128 KB an mmap that realloc grows by
 mremap; `tame` is the `tame_allocator()` every other harness here uses (mmap threshold 64 MB). The
 workloads are a build + destroy inside the clock and the peak RSS of one build in a forked child,

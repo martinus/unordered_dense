@@ -5,7 +5,9 @@
 // One variant per binary, picked by three macros, so that no two variants share a code layout or
 // an allocator state:
 //
-//   UDM_RV_KIND     0: map<uint64_t, size_t> (16 byte pair), 2: map<uint64_t, big_value> (72)
+//   UDM_RV_KIND     0: map<uint64_t, size_t> (16 byte pair), 2: map<uint64_t, big_value> (72),
+//                   1: map<std::string, size_t> (the score's string keys, 8-135 bytes skewed short),
+//                   3: map<uint64_t, std::vector<int>> (a one-element vector per value)
 //   UDM_RV_VARIANT  0: map (std::vector), 1: realloc_map (realloc_vector as AllocatorOrContainer),
 //                   2: segmented_map (4096 byte segments), 3: map whose value vector is reserved
 //                   to the final size before the build (replace() with an empty reserved vector),
@@ -15,6 +17,8 @@
 //                   and realloc becomes mremap
 //
 // The realloc variant is include/ankerl/realloc_vector.h's realloc_map, the container that ships.
+// realloc_vector.sh's `realloc_base` variant is the same source against another revision's header,
+// for a change to which types it relocates; each run prints to stderr whether its pair relocates.
 //
 // The keys and the octave are bench_readme.cpp's (maps.h): build and destroy inside the clock, peak
 // resident memory of a build in a forked child.
@@ -31,6 +35,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #ifndef UDM_RV_KIND
 #    define UDM_RV_KIND 0
@@ -47,14 +52,20 @@ namespace {
 using namespace udm_maps;
 namespace ud = ankerl::unordered_dense;
 
+#if UDM_RV_KIND == 1
+using one_key = std::string;
+#else
 using one_key = std::uint64_t;
+#endif
 #if UDM_RV_KIND == 2
 using one_val = workloads::big_value;
+#elif UDM_RV_KIND == 3
+using one_val = std::vector<int>;
 #else
 using one_val = std::size_t;
 #endif
 using pair_t = std::pair<one_key, one_val>;
-static_assert(ud::is_trivially_relocatable_v<pair_t>);
+static_assert(UDM_RV_KIND == 1 || UDM_RV_KIND == 3 || ud::is_trivially_relocatable_v<pair_t>);
 
 #if UDM_RV_VARIANT == 1
 using raw_map = ud::realloc_map<one_key, one_val>;
@@ -138,6 +149,7 @@ auto main(int argc, char** argv) -> int {
     auto const base = static_cast<std::size_t>(std::strtoull(argv[2], nullptr, 10));
     auto const ops = argc > 3 ? static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10)) : std::size_t{3'000'000};
     auto acc = 0.0;
+    std::fprintf(stderr, "relocates %d\n", ud::is_trivially_relocatable_v<pair_t> ? 1 : 0);
     std::printf("%s %zu", work.c_str(), base);
     for (std::size_t i = 0; i < 5; ++i) {
         auto const v = one_size(work, octave_size(base, i), ops);
