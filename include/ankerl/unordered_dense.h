@@ -143,6 +143,15 @@
 #    if !ANKERL_UNORDERED_DENSE_STD_MODULE
 #        include "stl.h"
 #    endif
+
+// map::lookup(key) returns std::optional<T&> (P3091, C++29), so it is there when the library has
+// std::optional<T&> (P2988, C++26). import std exports no macros: a translation unit that defines
+// ANKERL_UNORDERED_DENSE_STD_MODULE includes <version> before this header to get lookup.
+#    if defined(__cpp_lib_optional) && __cpp_lib_optional >= 202506L
+#        define ANKERL_UNORDERED_DENSE_HAS_LOOKUP 1 // NOLINT(cppcoreguidelines-macro-usage)
+#    else
+#        define ANKERL_UNORDERED_DENSE_HAS_LOOKUP 0 // NOLINT(cppcoreguidelines-macro-usage)
+#    endif
 #    if ANKERL_UNORDERED_DENSE_HAS_SSE2
 #        include <emmintrin.h> // for _mm_loadu_si128, _mm_cmpeq_epi8, ...
 #    endif
@@ -3975,6 +3984,17 @@ private:
         return const_cast<table*>(this)->do_at(key, ph); // NOLINT(cppcoreguidelines-pro-type-const-cast)
     }
 
+#    if ANKERL_UNORDERED_DENSE_HAS_LOOKUP
+    // ph is empty or one precomputed_hash. The const lookups call this too, as do_at does.
+    template <typename K, typename... Ph, typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>
+    auto do_lookup(K const& key, Ph... ph) -> std::optional<mapped_ref<Q>> {
+        if (auto it = do_find(key, ph...); it != end()) {
+            return it->second;
+        }
+        return std::nullopt;
+    }
+#    endif
+
 public:
     explicit table(std::size_t bucket_count,
                    Hash const& hash = Hash(),
@@ -4808,6 +4828,39 @@ public:
         return do_at(key);
     }
 
+#    if ANKERL_UNORDERED_DENSE_HAS_LOOKUP
+    // P3091's lookup: the mapped value as std::optional<T&>, empty when the key is absent, so
+    // `m.lookup(k).value_or(fallback)` neither inserts like operator[] nor throws like at().
+
+    template <typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>
+    [[nodiscard]] auto lookup(key_type const& key) -> std::optional<mapped_ref<Q>> {
+        return do_lookup(key);
+    }
+
+    template <typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>
+    [[nodiscard]] auto lookup(key_type const& key) const -> std::optional<Q const&> {
+        return const_cast<table*>(this)->do_lookup(key); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+    }
+
+    template <typename K,
+              typename Q = T,
+              typename H = Hash,
+              typename KE = KeyEqual,
+              std::enable_if_t<is_map_v<Q> && is_transparent_v<H, KE>, bool> = true>
+    [[nodiscard]] auto lookup(K const& key) -> std::optional<mapped_ref<Q>> {
+        return do_lookup(key);
+    }
+
+    template <typename K,
+              typename Q = T,
+              typename H = Hash,
+              typename KE = KeyEqual,
+              std::enable_if_t<is_map_v<Q> && is_transparent_v<H, KE>, bool> = true>
+    [[nodiscard]] auto lookup(K const& key) const -> std::optional<Q const&> {
+        return const_cast<table*>(this)->do_lookup(key); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+    }
+#    endif
+
     template <typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>
     ANKERL_UNORDERED_DENSE_FORCEINLINE auto operator[](Key const& key) -> Q& {
         static_assert(!is_view_v, "map_view and set_view are read only");
@@ -5061,6 +5114,36 @@ public:
     auto at(K const& key, precomputed_hash ph) const -> Q const& {
         return do_at(key, ph);
     }
+
+#    if ANKERL_UNORDERED_DENSE_HAS_LOOKUP
+    template <typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>
+    [[nodiscard]] auto lookup(key_type const& key, precomputed_hash ph) -> std::optional<mapped_ref<Q>> {
+        return do_lookup(key, ph);
+    }
+
+    template <typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>
+    [[nodiscard]] auto lookup(key_type const& key, precomputed_hash ph) const -> std::optional<Q const&> {
+        return const_cast<table*>(this)->do_lookup(key, ph); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+    }
+
+    template <typename K,
+              typename Q = T,
+              typename H = Hash,
+              typename KE = KeyEqual,
+              std::enable_if_t<is_map_v<Q> && is_transparent_v<H, KE>, bool> = true>
+    [[nodiscard]] auto lookup(K const& key, precomputed_hash ph) -> std::optional<mapped_ref<Q>> {
+        return do_lookup(key, ph);
+    }
+
+    template <typename K,
+              typename Q = T,
+              typename H = Hash,
+              typename KE = KeyEqual,
+              std::enable_if_t<is_map_v<Q> && is_transparent_v<H, KE>, bool> = true>
+    [[nodiscard]] auto lookup(K const& key, precomputed_hash ph) const -> std::optional<Q const&> {
+        return const_cast<table*>(this)->do_lookup(key, ph); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+    }
+#    endif
 
     // bucket interface ///////////////////////////////////////////////////////
 

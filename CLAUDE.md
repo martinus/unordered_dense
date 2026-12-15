@@ -47,7 +47,7 @@ Answering a speed question from memory has produced wrong numbers here more than
 - **Merge only when told.** "Merge when green": start `.claude/skills/issues/watch_ci.sh N` with
   `run_in_background` (it waits for the runs on the PR's current head; a loop over `gh pr checks`
   exits at once after a push, before any check exists), then merge only if every leg of
-  `gh pr checks N` reads `pass` (36 legs since 2026-12-03); otherwise report. Read the tabular view:
+  `gh pr checks N` reads `pass` (37 legs since 2026-12-15, #409); otherwise report. Read the tabular view:
   the JSON `conclusion` is `""` while pending, not null. A leg cancelled with "not acquired by
   Runner" (macOS arm64 capacity, #394) never ran and is not a failure; `watch_ci.sh` re-runs it.
   Run `gh pr checks N` before saying a PR's CI "is running": two such legs sat unnoticed (#392).

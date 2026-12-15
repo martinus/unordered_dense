@@ -67,6 +67,13 @@ void require_view_reads(V& v, Table const& source, std::size_t n, MakeKey make_k
                 if (found) {
                     REQUIRE(v.at(k, ph...) == expected->second);
                 }
+#if ANKERL_UNORDERED_DENSE_HAS_LOOKUP
+                auto const l = v.lookup(k, ph...);
+                REQUIRE(l.has_value() == found);
+                if (found) {
+                    REQUIRE(&*l == &(v.begin() + (expected - source.begin()))->second);
+                }
+#endif
             }
         };
         lookups(key);
