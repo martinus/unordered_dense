@@ -633,3 +633,35 @@ jobs:
         env:
           FLAGS: -std=c++17 -O2 -Wall -Wextra -Wconversion -Wold-style-cast -pedantic-errors -Werror -Iinclude
           BUILD: ${{ matrix.build }}
+
+  # The newest gcc at the newest standard. lookup() (#409) returns std::optional<T&>, a C++26
+  # library feature that none of the runners' compilers has, so this is the one leg where it
+  # compiles; ANKERL_UNORDERED_DENSE_TEST_REQUIRE_LOOKUP fails the leg should that stop. The whole
+  # suite runs: C++26 and gcc 16 are new to every other line too. docker run and a pinned digest
+  # for the same reasons as oldest-compiler, with the wrap and compiler caches the build matrix has.
+  newest-compiler:
+    name: Newest compiler (gcc 16, C++26)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.MESON_PACKAGE_CACHE }}
+          key: wraps-${{ hashFiles('subprojects/*.wrap') }}
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-newest-${{ github.run_id }}
+          restore-keys: ccache-newest-
+      - run: docker run --rm -v "$PWD:/w" -w /w -e BUILD -e CCACHE_DIR=/w/.ccache -e CCACHE_MAXSIZE=500M "$IMAGE" sh -ec "$BUILD"
+        env:
+          IMAGE: docker.io/library/gcc@sha256:e39ae7249417fb9ffc7a0dde6c830297a69184af2fe02994a57bf3c292ec57e2
+          BUILD: |
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ccache python3-pip > /dev/null
+            pip install -q --break-system-packages --root-user-action=ignore -r .github/workflows/requirements.txt
+            g++ --version | head -n 1
+            ccache --zero-stats > /dev/null
+            CXX="ccache g++" meson setup builddir --force-fallback-for=fmt -Dcpp_std=c++26 -Dcpp_args=-DANKERL_UNORDERED_DENSE_TEST_REQUIRE_LOOKUP
+            meson test -C builddir --print-errorlogs
+            ccache --show-stats

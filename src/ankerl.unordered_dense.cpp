@@ -12,6 +12,7 @@ module;
 
 #if ANKERL_UNORDERED_DENSE_STD_MODULE
 #    include <cstdint> // for UINT64_C
+#    include <version> // for __cpp_lib_optional, which decides whether map::lookup exists
 import std;
 #endif
 

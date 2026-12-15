@@ -24,6 +24,7 @@ shapes `ankerl::unordered_dense::map` and `set` can be asked to take. The index 
   - [`[[nodiscard]] auto index_bytes() const noexcept -> std::size_t`](#nodiscard-auto-index_bytes-const-noexcept---stdsize_t)
   - [`void clear(clear_mode mode)`](#void-clearclear_mode-mode)
   - [`auto replace(value_container_type&& container)`](#auto-replacevalue_container_type-container)
+  - [`auto lookup(K const& key) -> std::optional<T&>`](#auto-lookupk-const-key---stdoptionalt)
   - [`auto hash_for(K const& key) const -> precomputed_hash`](#auto-hash_fork-const-key-const---precomputed_hash)
   - [`auto visit(FwdIt first, FwdIt last, F f) -> size_t`](#auto-visitfwdit-first-fwdit-last-f-f---size_t)
   - [`void merge(map& source)`](#void-mergemap-source)
@@ -330,9 +331,34 @@ for (int round = 0; round < 1000; ++round) {
 Discards the internally held container and replaces it with the one passed. Non-unique elements are
 removed, and the container will be partly reordered when non-unique elements are found.
 
+### `auto lookup(K const& key) -> std::optional<T&>`
+
+The lookup C++29 adds to `std::map`, `std::unordered_map` and `std::flat_map`
+([P3091](https://wg21.link/p3091)): the mapped value as a `std::optional<T&>`, empty when the key
+is absent. Unlike `operator[]` it inserts nothing and needs no default constructor, unlike `at()` it
+does not throw, and unlike `find()` it needs no comparison with `end()`:
+
+```cpp
+auto timeout = config.lookup("timeout").value_or(30);
+
+if (auto port = config.lookup("port")) {
+    *port += 1; // a reference into the map
+}
+```
+
+A const map, and every `map_view`, returns `std::optional<T const&>`. There are heterogeneous
+overloads for a transparent hash and equality, and overloads that take a
+[precomputed hash](#auto-hash_fork-const-key-const---precomputed_hash), as for `at()`; a set has
+none, as in the standard.
+
+`std::optional<T&>` is C++26 ([P2988](https://wg21.link/p2988)), so `lookup` is there when the
+standard library has it (`__cpp_lib_optional >= 202506L`, e.g. gcc 16's libstdc++ at
+`-std=c++26`) and `ANKERL_UNORDERED_DENSE_HAS_LOOKUP` is then `1`. Under `import std`, which carries
+no macros, include `<version>` before the header. Older standards keep `find`.
+
 ### `auto hash_for(K const& key) const -> precomputed_hash`
 
-Hashing a key is usually the largest part of a lookup, and looking up the same key over and over hashes it every time. `hash_for()` does it once, and `find`, `contains`, `count`, `equal_range` and `at` each take what it returns as a second argument:
+Hashing a key is usually the largest part of a lookup, and looking up the same key over and over hashes it every time. `hash_for()` does it once, and `find`, `contains`, `count`, `equal_range`, `at` and `lookup` each take what it returns as a second argument:
 
 ```cpp
 auto map = ankerl::unordered_dense::map<std::string, int>();
