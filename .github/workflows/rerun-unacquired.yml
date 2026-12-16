@@ -1,0 +1,67 @@
+name: Re-run unacquired legs
+
+# A macOS arm64 leg is sometimes cancelled after about 15 minutes with "The job was not acquired by
+# Runner of type hosted even after multiple attempts" (#394): GitHub had no runner for it, so it
+# never ran. Of 136 macOS job attempts in the last 60 runs up to 2026-12-15, 20 ended like that and
+# none failed a test. This re-runs such a run's failed legs, three times at most, and only when
+# every leg that did not pass is one of those: a real failure stays red for a human to read.
+#
+# workflow_run always takes this file from the default branch, so it acts on pull request runs too,
+# a fork's included. It checks nothing out and runs no code from the run it looks at.
+on:
+  workflow_run:
+    workflows: ["Build, Test, Lint"]
+    types: [completed]
+
+permissions:
+  actions: write # gh run rerun
+  checks: read # a job's annotations, which hold the "not acquired" message
+
+jobs:
+  rerun:
+    # Attempt 4 is the third re-run; .claude/skills/issues/watch_ci.sh's re-runs count too.
+    if: >-
+      github.event.workflow_run.run_attempt < 4 &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          # A re-run joins main.yml's concurrency group, and on a pull request it would cancel a
+          # newer run for a newer push. Only the newest run of its branch and event is re-run.
+          newest=$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs?branch=$BRANCH&event=$EVENT&per_page=1" -q '.workflow_runs[0].id')
+          if [ "$newest" != "$RUN" ]; then
+              echo "run $RUN is superseded by run $newest, nothing to do"
+              exit 0
+          fi
+
+          # The newest attempt of every job that neither passed nor was skipped.
+          gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
+              -q '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.conclusion) \(.name)"' >jobs.txt
+          cat jobs.txt
+          if [ ! -s jobs.txt ]; then
+              echo "every job passed or was skipped, nothing to do"
+              exit 0
+          fi
+          while read -r id conclusion name; do
+              # Read whole before grep: grep -q quitting early would fail the pipe under pipefail.
+              notes=$(gh api "repos/$GH_REPO/check-runs/$id/annotations" -q '.[].message')
+              if [ "$conclusion" != cancelled ] || ! grep -q "not acquired by Runner" <<<"$notes"; then
+                  echo "'$name' ended $conclusion for another reason than no runner, leaving the run as it is"
+                  exit 0
+              fi
+          done <jobs.txt
+
+          if ! gh run rerun "$RUN" --failed; then
+              # watch_ci.sh may have re-run it a moment earlier.
+              status=$(gh run view "$RUN" --json status -q .status)
+              [ "$status" != completed ] || exit 1
+              echo "run $RUN is already $status"
+          fi
