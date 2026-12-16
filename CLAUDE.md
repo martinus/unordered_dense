@@ -38,7 +38,7 @@ Answering a speed question from memory has produced wrong numbers here more than
 | mutation testing | `scripts/mutate/mutate.py`, bug files in `scripts/mutate/bugs/`; rules in the `mutation-fuzzing` skill |
 | fuzz corpora | `data/fuzz/<target>/`, replayed by the `fuzz` suite on every run; rules in the `mutation-fuzzing` skill |
 | linters | `scripts/lint/all.py` |
-| CI | `.github/workflows/main.yml`, `bench.yml` (nine runners, push to `bench`) |
+| CI | `.github/workflows/main.yml`, `bench.yml` (nine runners, push to `bench`), `rerun-unacquired.yml` (re-runs main.yml's legs no runner picked up) |
 
 ## Workflow
 
@@ -49,7 +49,8 @@ Answering a speed question from memory has produced wrong numbers here more than
   exits at once after a push, before any check exists), then merge only if every leg of
   `gh pr checks N` reads `pass` (37 legs since 2026-12-15, #409); otherwise report. Read the tabular view:
   the JSON `conclusion` is `""` while pending, not null. A leg cancelled with "not acquired by
-  Runner" (macOS arm64 capacity, #394) never ran and is not a failure; `watch_ci.sh` re-runs it.
+  Runner" (macOS arm64 capacity, #394) never ran and is not a failure: `rerun-unacquired.yml`
+  re-runs it on its own, three attempts at most, and so does `watch_ci.sh`.
   Run `gh pr checks N` before saying a PR's CI "is running": two such legs sat unnoticed (#392).
 - **A contributor's PR** (fork): its CI waits for the owner's approval (`watch_ci.sh` exits 2,
   "approval needed"); say so, never approve it yourself. Rebase it when `maintainerCanModify`:
