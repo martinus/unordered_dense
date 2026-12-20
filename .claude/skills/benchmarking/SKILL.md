@@ -73,6 +73,7 @@ every table you write.
 | `solo.sh`, `run.sh` | baseline/candidate, time | above 1.00 |
 | `perwl.sh` | candidate/baseline, `ins/op` by default; `-m ns\|cyc\|bra\|miss` for another column | below 1.00 |
 | `back_pointer.sh`, also with `AB_PATCH` | patched/base, ns per operation, with min-max of the rounds | below 1.00 |
+| `churn_rounds.sh` | candidate/base, ns and instructions per churn round, any number of source trees | below 1.00 |
 
 ## Which measurement answers which question
 

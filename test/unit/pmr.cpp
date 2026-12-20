@@ -7,6 +7,7 @@
 #include <cstddef>     // for size_t
 #include <cstdint>     // for uint64_t
 #include <stdexcept>   // thrown in no_null_memory_resource
+#include <string>      // for string, to_string
 #include <string_view> // for string_view
 #include <utility>     // for move
 #include <vector>      // for vector
@@ -255,6 +256,33 @@ TEST_CASE("pmr_move_same_mr") {
     REQUIRE(mr1.num_allocs() == 2 * populated_table);
     REQUIRE(mr1.num_deallocs() == populated_table);
     REQUIRE(mr1.num_is_equals() == 0);
+}
+
+TEST_CASE("pmr_erase_string") {
+    // Erasing the middle of a pmr map moves the back value into the hole. The value container here is a pmr vector,
+    // so that move goes through move-assign, not a placement new: this checks the erase path with string keys and
+    // a polymorphic allocator, which the in-place move is not used for.
+    using map_t = ankerl::unordered_dense::pmr::map<std::pmr::string, uint64_t>;
+    auto mr = track_peak_memory_resource();
+    auto map = map_t(&mr);
+    for (uint64_t i = 0; i < 1000; ++i) {
+        map.emplace(std::pmr::string("a long key that does not fit in the small buffer " + std::to_string(i)), i);
+    }
+    for (uint64_t i = 0; i < 1000; i += 3) {
+        auto const key = std::pmr::string("a long key that does not fit in the small buffer " + std::to_string(i));
+        REQUIRE(map.erase(key) == 1);
+    }
+    REQUIRE(map.size() == 666);
+    for (uint64_t i = 0; i < 1000; ++i) {
+        auto const key = std::pmr::string("a long key that does not fit in the small buffer " + std::to_string(i));
+        auto const it = map.find(key);
+        if (i % 3 == 0) {
+            REQUIRE(it == map.end());
+        } else {
+            REQUIRE(it != map.end());
+            REQUIRE(it->second == i);
+        }
+    }
 }
 
 #    endif

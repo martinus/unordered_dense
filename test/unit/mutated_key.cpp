@@ -47,7 +47,27 @@ TEST_CASE_MAP("mutated_key_terminates_from_every_entry_point", std::string, size
 // backfill drags into the hole. finish_erase() looks *that* one up -- through repoint_value(), which
 // walks the same probe sequence under the same bound -- so the throw comes from a call the caller
 // never made against an element the caller did not name.
+//
+// Only when it looks it up. For a key whose compare is a call, the last placement remembers its slot,
+// and an erase straight after an insert repoints the inserted element from there without hashing it.
+// The erase before the mutation below clears that hint, so the backfill has to hash.
 TEST_CASE_MAP("mutated_key_found_by_the_backfill_terminates", std::string, size_t) {
+    auto map = map_t();
+    for (size_t i = 0; i < 200; ++i) {
+        map.try_emplace("key " + std::to_string(i), i);
+    }
+    REQUIRE(map.erase("key 100") == 1U);
+    auto last = map.end() - 1;
+    last->first = "a key that hashes somewhere else entirely";
+    auto victim = map.begin();
+    REQUIRE(victim != last);
+    REQUIRE_THROWS_AS(map.erase(victim), std::logic_error);
+}
+
+// The hinted case: the backfill moves the mutated element without hashing it, so this erase does not
+// see the change. It repoints the right slot, so nothing is lost: the element is diagnosed the next
+// time anything hashes it, here by erasing it.
+TEST_CASE_MAP("mutated_key_moved_by_a_hinted_backfill_is_found_later", std::string, size_t) {
     auto map = map_t();
     for (size_t i = 0; i < 200; ++i) {
         map.try_emplace("key " + std::to_string(i), i);
@@ -56,7 +76,15 @@ TEST_CASE_MAP("mutated_key_found_by_the_backfill_terminates", std::string, size_
     last->first = "a key that hashes somewhere else entirely";
     auto victim = map.begin();
     REQUIRE(victim != last);
-    REQUIRE_THROWS_AS(map.erase(victim), std::logic_error);
+    REQUIRE(map.erase(victim) == map.begin());
+    REQUIRE(map.begin()->first == "a key that hashes somewhere else entirely");
+    REQUIRE(map.size() == 199U);
+    for (size_t i = 1; i < 199; ++i) {
+        auto const it = map.find("key " + std::to_string(i));
+        REQUIRE(it != map.end());
+        REQUIRE(it->second == i);
+    }
+    REQUIRE_THROWS_AS(map.erase(map.begin()), std::logic_error);
 }
 
 // The smallest index there is: `initial_shifts` is 64 - 2, so four groups, and the bound fires after

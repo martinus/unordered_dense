@@ -4,6 +4,8 @@
 
 #include <cstddef> // for size_t
 #include <cstdint> // for uint64_t
+#include <cstdlib> // for strtoull
+#include <string>  // for string, to_string
 #include <vector>  // for vector
 
 // A mutating hit on an entry sitting past its home group moves it home when there is room. This
@@ -124,4 +126,76 @@ TEST_CASE("move_home_after_the_home_group_empties") {
     REQUIRE(map.empty());
     REQUIRE(map.try_emplace(displaced, 1).second);
     REQUIRE(map.contains(displaced));
+}
+
+namespace {
+
+// A string key, so the map keeps its back slot hint, whose hash is the number the string spells: the
+// key says which group it belongs to, the way erase_uncounts.cpp's keys do for integers.
+struct spelled_hash {
+    using is_avalanching = void;
+
+    [[nodiscard]] auto operator()(std::string const& key) const noexcept -> std::uint64_t {
+        return std::strtoull(key.c_str(), nullptr, 10);
+    }
+};
+
+} // namespace
+
+// The hint names the slot the last insert used. A move_home can empty that slot without an erase
+// clearing the hint, and an empty slot keeps the index it held, so the hint then names back()'s index
+// in a slot that no longer points at it -- while the slot that does is in back()'s home group. The
+// backfill must see the slot is empty and hash instead, or it repoints the empty slot and leaves the
+// real one naming a value that is about to be popped.
+TEST_CASE("move_home_vacates_the_hinted_slot") {
+    using map_t = ankerl::unordered_dense::map<std::string, std::uint64_t, spelled_hash>;
+    auto map = map_t();
+    map.reserve(64);
+    auto const groups = map.bucket_count() / 16U;
+    REQUIRE(groups >= 8U);
+    auto shift = 64U;
+    for (auto g = groups; g > 1; g /= 2) {
+        --shift;
+    }
+    auto key = [shift](std::uint64_t home, std::uint64_t id) {
+        return std::to_string((home << shift) | (id << 8U) | 1U);
+    };
+    auto const bucket_count = map.bucket_count();
+
+    // Group 2 full of its own, then y homed there spills into group 3, the next on its sequence.
+    for (std::uint64_t id = 0; id < 16; ++id) {
+        map[key(2, id)] = id;
+    }
+    auto const y = key(2, 100);
+    map[y] = 100;
+    // Group 3 filled up behind y.
+    for (std::uint64_t id = 0; id < 15; ++id) {
+        map[key(3, id)] = 200 + id;
+    }
+    // Room in group 2 again, then x homed at the full group 3 goes to group 4: the hint names x's slot.
+    REQUIRE(map.erase(key(2, 0)) == 1U);
+    auto const x = key(3, 100);
+    map[x] = 300;
+    REQUIRE(map.values().back().first == x);
+
+    // Writing hits: y moves home to group 2, which frees a lane in group 3, and x moves into it. x's
+    // slot in group 4 is empty now and still holds x's index.
+    map[y] += 1;
+    map[x] += 1;
+
+    // The backfill moves x, the last value, into the hole.
+    REQUIRE(map.erase(key(2, 5)) == 1U);
+    REQUIRE(map.bucket_count() == bucket_count);
+
+    REQUIRE(map.size() == 31U);
+    REQUIRE(map.at(x) == 301U);
+    REQUIRE(map.at(y) == 101U);
+    for (std::uint64_t id = 1; id < 16; ++id) {
+        if (id != 5) {
+            REQUIRE(map.at(key(2, id)) == id);
+        }
+    }
+    for (std::uint64_t id = 0; id < 15; ++id) {
+        REQUIRE(map.at(key(3, id)) == 200 + id);
+    }
 }

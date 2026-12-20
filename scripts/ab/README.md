@@ -27,6 +27,7 @@ are at the end, under [Older results](#older-results-dated-findings).
    - [`prefetch_index.sh` and `place_inline.sh`](#prefetch_indexsh-and-place_inlinesh)
    - [`probe_sequence.py` and `probe_sequence.sh` (#355)](#probe_sequencepy-and-probe_sequencesh-355)
    - [`teardown_order.sh`](#teardown_ordersh)
+   - [`churn_rounds.sh`: the score's churn alone, several trees](#churn_roundssh-the-scores-churn-alone-several-trees)
    - [`move_home.sh` and `window.sh`](#move_homesh-and-windowsh)
 5. [Against other maps](#against-other-maps)
    - [`maps.sh`](#mapssh)
@@ -140,6 +141,7 @@ Check the line before quoting a number. The harnesses use both directions.
 | `same_binary.sh` | plain/with the setting, the score | above 1.00 |
 | `perwl.sh` | candidate/baseline, `ins/op` by default | below 1.00 |
 | `back_pointer.sh` | patched/base, ns per operation | below 1.00 |
+| `churn_rounds.sh` | candidate/base, ns and instructions per churn round | below 1.00 |
 | `rehash_size.sh` | plain/pipelined | above 1.00 means the pipeline wins |
 | `drift_variants.sh` | base/variant | above 1.00 |
 | `erase_bulk.sh` | current/prototype | above 1.00 means the prototype wins |
@@ -528,6 +530,18 @@ segmented_map down in reverse".
 AB_BUILD=/home/martinus/gra/x scripts/ab/teardown_order.sh -c clang++           # 3 passes, 7 rounds, 50000 200000 1000000
 AB_BUILD=/home/martinus/gra/x scripts/ab/teardown_order.sh -c g++ -r HEAD~1 1 3 50000
 ```
+
+### `churn_rounds.sh`: the score's churn alone, several trees
+
+    AB_BUILD=/home/martinus/gra/x cputune run -c 2 -- scripts/ab/churn_rounds.sh [-c g++] [-r 5] [-b] <base tree> <candidate tree>...
+
+Builds `churn_rounds.cpp` once per source tree (any directory with `include/ankerl/unordered_dense.h`:
+a `git archive` of main, a worktree, a copy with a patch applied) and alternates the binaries round by
+round. It runs `workloads::churn` for the three scored key types at 50000 entries, and with `-b` also
+at 800000, and prints per churn round (one erase, one insert, two finds, the fill included) the base's
+median ns and instructions and each candidate's ratio to them. A whole run is about 13 s per binary
+and round with `-b`. The instruction ratio is deterministic; at equal instructions a time ratio within
+1-2% is layout. Results: `notes/index-design.md`, "The back slot hint and an in-place backfill".
 
 ### `move_home.sh` and `window.sh`
 

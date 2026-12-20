@@ -59,9 +59,52 @@
 # m_values closed its hole, but one slot still names the index the erased value used
 # to live at, which now holds a different element entirely.
 <<<
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
+                repoint_value(mh, values_idx_back, value_idx_to_remove);
 ===
-            repoint_value(mh, values_idx_back, values_idx_back);
+                repoint_value(mh, values_idx_back, values_idx_back);
+>>>
+
+# the same, on the path that takes back()'s slot from the hint the last placement left
+<<<
+                groups[hint_group].m_index[hint_lane] = value_idx_to_remove;
+===
+                groups[hint_group].m_index[hint_lane] = values_idx_back;
+>>>
+
+# the hint is believed without checking that its slot points at back()
+# A placement, then a rehash or a move_home that leaves the remembered slot holding some other
+# element: the backfill overwrites that element's index and back()'s own slot keeps naming the
+# position the pop is about to free.
+<<<
+            if (uses_back_hint && hint_group <= m_group_mask && groups[hint_group].m_fingerprints[hint_lane] != 0 &&
+                groups[hint_group].m_index[hint_lane] == values_idx_back) {
+===
+            if (uses_back_hint && hint_group <= m_group_mask && groups[hint_group].m_fingerprints[hint_lane] != 0) {
+>>>
+
+# the hint is believed in a slot that is empty
+# An empty slot keeps the index it last held, so after a move_home vacated the remembered slot it
+# still names back(), while the slot that really points at back() is in the home group.
+<<<
+            if (uses_back_hint && hint_group <= m_group_mask && groups[hint_group].m_fingerprints[hint_lane] != 0 &&
+===
+            if (uses_back_hint && hint_group <= m_group_mask &&
+>>>
+
+# the cleared hint is not range checked
+# no_back_slot divides to a group far past the end of the array: a read out of bounds on the first
+# erase after another erase.
+<<<
+            if (uses_back_hint && hint_group <= m_group_mask && groups[hint_group].m_fingerprints[hint_lane] != 0 &&
+===
+            if (uses_back_hint && groups[hint_group].m_fingerprints[hint_lane] != 0 &&
+>>>
+
+# the placement remembers the wrong lane
+<<<
+                    m_back_slot = static_cast<value_idx_type>(group_idx * slots_per_group + lane);
+===
+                    m_back_slot = static_cast<value_idx_type>(group_idx * slots_per_group);
 >>>
 
 # the search for the moved element's slot looks for an index one past the end

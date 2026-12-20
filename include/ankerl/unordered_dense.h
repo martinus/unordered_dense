@@ -2218,6 +2218,12 @@ private:
     static_assert(std::is_trivially_destructible_v<Bucket>, "assert there's no need to call destructor / std::destroy");
     static_assert(std::is_trivially_copyable_v<Bucket>, "assert we can just memset / memcpy");
 
+    // The back slot hint (m_back_slot) only for keys whose hash is expensive, the trait the split probe uses. For an
+    // integer key the second hash is one multiply, and checking the hint cost more than it saved: integer churn
+    // lost, and clang's erase(iterator) read 1.17-1.62x slower (notes/index-design.md, "A hint for `back()`'s slot").
+    static constexpr bool uses_back_hint = detail::key_compare_is_call<Key>::value;
+    static constexpr auto no_back_slot = (std::numeric_limits<value_idx_type>::max)();
+
     value_container_type m_values{}; // Contains all the key-value pairs in one densely stored container. No holes.
     bucket_container_type m_buckets;
     std::size_t m_max_bucket_capacity = 0;
@@ -2226,6 +2232,15 @@ private:
     Hash m_hash{};
     KeyEqual m_equal{};
     std::uint8_t m_shifts = initial_shifts;
+    // Where the last placement put its index, as group * slots_per_group + lane in one value_idx_type so that the
+    // table stays 64 bytes. After an insert that is the slot of m_values.back(), the element the next erase moves
+    // into the hole, so finish_erase can repoint it without hashing its key: the scored string churn is 6% fewer
+    // instructions and 0.95-0.99x the time for it. Only a hint, never kept up to date: finish_erase believes it
+    // only if the slot is occupied and holds back()'s index, which only back()'s own slot can, so a hint left
+    // stale by a rehash, a swap, a clear or a move_home falls through to repoint_value. Every erase clears it,
+    // so of two erases in a row the second hashes. The price: a key changed behind the map's back in
+    // m_values.back() is not seen by that erase, only by the next operation that hashes it.
+    value_idx_type m_back_slot = no_back_slot;
 
     // The goal of mixed_hash is to always produce a high quality 64bit hash.
     template <typename K>
@@ -2622,6 +2637,9 @@ private:
                 auto const lane = first_lane(empties);
                 group.m_fingerprints[lane] = static_cast<std::uint8_t>(word);
                 group.m_index[lane] = value_idx;
+                if constexpr (uses_back_hint) {
+                    m_back_slot = static_cast<value_idx_type>(group_idx * slots_per_group + lane);
+                }
                 return;
             }
             if (group.m_overflows[counter] != 255) {
@@ -3274,12 +3292,38 @@ private:
         if (value_idx_to_remove != m_values.size() - 1) {
             // no luck, we'll have to replace the value with the last one and update the index accordingly
             auto& val = m_values[value_idx_to_remove];
-            val = std::move(m_values.back());
+            // A value that owns something (a std::string key) is replaced in place: destroying the hole and
+            // move-constructing into it skips move-assign's self test and the hand-over of the hole's old
+            // resource, which pop_back would then free. Only where that is the same operation: a std::vector
+            // with std::allocator (whose construct and destroy are placement new and the destructor; a
+            // polymorphic or scoped allocator customises both), a move that cannot throw, and an implicit
+            // move-assign that exists, which rules out const and reference members. A trivially destructible
+            // value owns nothing, its move-assign is a copy already, and it measured slower this way.
+            if constexpr (!std::is_trivially_destructible_v<value_type> &&
+                          std::is_same_v<value_container_type, std::vector<value_type, std::allocator<value_type>>> &&
+                          std::is_nothrow_move_constructible_v<value_type> && std::is_move_assignable_v<value_type>) {
+                val.~value_type();
+                ::new (static_cast<void*>(&val)) value_type(std::move(m_values.back()));
+            } else {
+                val = std::move(m_values.back());
+            }
 
-            // update the value index of the moved entry
+            // update the value index of the moved entry: from the hint if it names back()'s slot, by hashing if not
             auto const values_idx_back = static_cast<value_idx_type>(m_values.size() - 1);
-            auto const mh = mixed_hash(get_key(val));
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
+            auto const hint_group = static_cast<value_idx_type>(m_back_slot / slots_per_group);
+            auto const hint_lane = static_cast<std::size_t>(m_back_slot % slots_per_group);
+            auto* groups = m_buckets.data();
+            if (uses_back_hint && hint_group <= m_group_mask && groups[hint_group].m_fingerprints[hint_lane] != 0 &&
+                groups[hint_group].m_index[hint_lane] == values_idx_back) {
+                groups[hint_group].m_index[hint_lane] = value_idx_to_remove;
+            } else {
+                auto const mh = mixed_hash(get_key(val));
+                repoint_value(mh, values_idx_back, value_idx_to_remove);
+            }
+        }
+        // whatever is last now was not placed by the last placement
+        if constexpr (uses_back_hint) {
+            m_back_slot = no_back_slot;
         }
         m_values.pop_back();
     }

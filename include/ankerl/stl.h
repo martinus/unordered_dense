@@ -37,6 +37,7 @@
 #include <iterator>         // for pair, distance
 #include <limits>           // for numeric_limits
 #include <memory>           // for allocator, allocator_traits, shared_ptr
+#include <new>              // for placement new
 #include <optional>         // for optional
 #include <stdexcept>        // for out_of_range
 #include <string>           // for basic_string

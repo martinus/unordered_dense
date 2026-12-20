@@ -105,7 +105,8 @@ it: **no tombstones, no rehash ever needed**. Nothing moves once placed, except 
 *writing* operation moves home if there is room (`move_home`), which takes back a churned table's
 drift. Every key/value search is bounded (`delta == m_group_mask`); the two placement walks are
 unbounded by design (free-slot invariant). Erase swaps the last value into the hole and re-finds
-its slot by hashing it (`repoint_value`) — the "string erase second hash", #266. Against the robin
+its slot by hashing it (`repoint_value`) — the "string erase second hash", #266 — unless the last
+placement's slot hint (`m_back_slot`, string-like keys only) names `back()`'s slot. Against the robin
 hood index it replaced (4.11.0): 1.10x score, 1.45x churn, 1.5x misses, 1.33x hits, 5.5 B/slot vs 8.
 
 ## Pitfalls

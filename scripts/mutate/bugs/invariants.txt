@@ -327,19 +327,19 @@
 # the value had before the pop. Popping first is a search for something that is no longer there,
 # which does not terminate.
 <<<
-            auto const values_idx_back = static_cast<value_idx_type>(m_values.size() - 1);
-            auto const mh = mixed_hash(get_key(val));
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
+            } else {
+                auto const mh = mixed_hash(get_key(val));
+                repoint_value(mh, values_idx_back, value_idx_to_remove);
+            }
         }
-        m_values.pop_back();
 ===
-            m_values.pop_back();
-            auto const values_idx_back = static_cast<value_idx_type>(m_values.size() - 1);
-            auto const mh = mixed_hash(get_key(val));
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
-            return;
+            } else {
+                m_values.pop_back();
+                auto const mh = mixed_hash(get_key(val));
+                repoint_value(mh, static_cast<value_idx_type>(m_values.size() - 1), value_idx_to_remove);
+                return;
+            }
         }
-        m_values.pop_back();
 >>>
 
 # emplace leaves the duplicate it speculatively constructed in m_values
