@@ -605,6 +605,16 @@ inline constexpr std::uint64_t hash_version = 1;
 // Integers and enums go through hash_int(); strings and string views through hash_bytes() over their
 // bytes, which depend on the character width; a tuple or a pair mixes its elements.
 inline constexpr std::uint64_t integer_hash_format_id = fold_format_id(fold_format_id(hash_version, 'i'), 0);
+// Plain char is signed on x86-64 and unsigned on AArch64 Linux, so the same byte is another integer
+// there and hashes differently. Only the unsigned one gets its own id, so that indexes written on
+// x86-64 stay valid. An enum over char is one as well.
+template <typename T, bool = std::is_enum_v<T>>
+struct is_unsigned_plain_char : std::bool_constant<std::is_same_v<T, char> && std::is_unsigned_v<char>> {};
+template <typename T>
+struct is_unsigned_plain_char<T, true> : is_unsigned_plain_char<std::underlying_type_t<T>> {};
+template <typename T>
+inline constexpr std::uint64_t integer_hash_format_id_of =
+    is_unsigned_plain_char<T>::value ? fold_format_id(integer_hash_format_id, 'u') : integer_hash_format_id;
 template <typename CharT>
 inline constexpr std::uint64_t bytes_hash_format_id = fold_format_id(fold_format_id(hash_version, 's'), sizeof(CharT));
 
@@ -639,6 +649,25 @@ struct hash_is_avalanching : std::bool_constant<detail::is_avalanching_member<Ha
 template <typename Hash>
 constexpr bool hash_is_avalanching_v = hash_is_avalanching<Hash>::value;
 
+namespace detail {
+
+template <typename T>
+struct has_hash_here : std::is_pointer<T> {};
+template <typename CharT>
+struct has_hash_here<std::basic_string<CharT>> : std::true_type {};
+template <typename CharT>
+struct has_hash_here<std::basic_string_view<CharT>> : std::true_type {};
+template <typename T>
+struct has_hash_here<std::unique_ptr<T>> : std::true_type {};
+template <typename T>
+struct has_hash_here<std::shared_ptr<T>> : std::true_type {};
+template <typename... Args>
+struct has_hash_here<std::tuple<Args...>> : std::true_type {};
+template <typename A, typename B>
+struct has_hash_here<std::pair<A, B>> : std::true_type {};
+
+} // namespace detail
+
 template <typename T, typename Enable = void>
 struct hash {
     auto operator()(T const& obj) const noexcept(noexcept(std::declval<std::hash<T>>().operator()(std::declval<T const&>())))
@@ -650,9 +679,9 @@ struct hash {
 // Asked of hash_is_avalanching rather than of std::hash<T>::is_avalanching directly, so that there
 // is one reader of the marker and not two: a std::hash spelling its marker the way Boost asks, or
 // named avalanching by a specialization because it cannot be edited, reaches the table through here
-// as well.
+// as well. Except for the types that have a partial specialization below: both would match.
 template <typename T>
-struct hash<T, std::enable_if_t<hash_is_avalanching_v<std::hash<T>>>> {
+struct hash<T, std::enable_if_t<hash_is_avalanching_v<std::hash<T>> && !detail::has_hash_here<T>::value>> {
     using is_avalanching = void;
     auto operator()(T const& obj) const noexcept(noexcept(std::declval<std::hash<T>>().operator()(std::declval<T const&>())))
         -> std::uint64_t {
@@ -706,9 +735,9 @@ struct hash<std::shared_ptr<T>> {
 };
 
 template <typename Enum>
-struct hash<Enum, typename std::enable_if_t<std::is_enum_v<Enum>>> {
+struct hash<Enum, std::enable_if_t<std::is_enum_v<Enum> && !hash_is_avalanching_v<std::hash<Enum>>>> {
     using is_avalanching = void;
-    static constexpr std::uint64_t format_id = detail::integer_hash_format_id;
+    static constexpr std::uint64_t format_id = detail::integer_hash_format_id_of<Enum>;
     auto operator()(Enum e) const noexcept -> std::uint64_t {
         using underlying = std::underlying_type_t<Enum>;
         return detail::hash_int(static_cast<std::uint64_t>(static_cast<underlying>(e)));
@@ -720,7 +749,7 @@ struct hash<Enum, typename std::enable_if_t<std::is_enum_v<Enum>>> {
 template <typename Arg>
 [[nodiscard]] constexpr auto tuple_element_format_id() -> std::uint64_t {
     if constexpr (std::is_integral_v<Arg> || std::is_enum_v<Arg>) {
-        return 1;
+        return detail::is_unsigned_plain_char<Arg>::value ? 2 : 1;
     } else {
         return detail::hash_format_id<hash<Arg>>();
     }
@@ -785,14 +814,14 @@ struct hash<std::pair<A, B>> : tuple_hash_helper<A, B> {
 };
 
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#    define ANKERL_UNORDERED_DENSE_HASH_STATICCAST(T)                                  \
-        template <>                                                                    \
-        struct hash<T> {                                                               \
-            using is_avalanching = void;                                               \
-            static constexpr std::uint64_t format_id = detail::integer_hash_format_id; \
-            auto operator()(T const& obj) const noexcept -> std::uint64_t {            \
-                return detail::hash_int(static_cast<std::uint64_t>(obj));              \
-            }                                                                          \
+#    define ANKERL_UNORDERED_DENSE_HASH_STATICCAST(T)                                        \
+        template <>                                                                          \
+        struct hash<T> {                                                                     \
+            using is_avalanching = void;                                                     \
+            static constexpr std::uint64_t format_id = detail::integer_hash_format_id_of<T>; \
+            auto operator()(T const& obj) const noexcept -> std::uint64_t {                  \
+                return detail::hash_int(static_cast<std::uint64_t>(obj));                    \
+            }                                                                                \
         }
 
 #    if defined(__GNUC__) && !defined(__clang__)
@@ -971,18 +1000,22 @@ constexpr bool is_neither_convertible_v = !std::is_convertible_v<From, To1> && !
 template <typename T>
 constexpr bool has_reserve = is_detected_v<detect_reserve, T>;
 
-// Whether a pack is exactly one Value, by value or by reference.
+template <typename T>
+using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
+
+// Whether a pack is exactly one Value, by value or by reference. Not std::decay_t: an array or a
+// function is not the pointer it decays to, and a reference to that pointer would dangle.
 template <typename Value, typename... /*Args*/>
 struct is_one : std::false_type {};
 template <typename Value, typename A>
-struct is_one<Value, A> : std::is_same<std::decay_t<A>, Value> {};
+struct is_one<Value, A> : std::is_same<remove_cvref_t<A>, Value> {};
 
 // Whether a pack is exactly a Key and a Mapped, each by value or by reference.
 template <typename Key, typename Mapped, typename... /*Args*/>
 struct is_key_and_mapped : std::false_type {};
 template <typename Key, typename Mapped, typename A, typename B>
 struct is_key_and_mapped<Key, Mapped, A, B>
-    : std::bool_constant<std::is_same_v<std::decay_t<A>, Key> && std::is_same_v<std::decay_t<B>, Mapped>> {};
+    : std::bool_constant<std::is_same_v<remove_cvref_t<A>, Key> && std::is_same_v<std::decay_t<B>, Mapped>> {};
 
 // base type for map has mapped_type
 template <class T>
@@ -1206,7 +1239,7 @@ private:
         }
 
         constexpr auto operator->() const noexcept -> pointer {
-            return &m_data[m_idx >> num_bits][m_idx & mask];
+            return std::addressof(m_data[m_idx >> num_bits][m_idx & mask]);
         }
 
         template <bool O>
@@ -1502,8 +1535,8 @@ public:
         if (m_size == capacity()) {
             increase_capacity();
         }
-        auto* ptr = static_cast<void*>(&operator[](m_size));
-        auto& ref = *new (ptr) T(std::forward<Args>(args)...);
+        auto* ptr = static_cast<void*>(std::addressof(operator[](m_size)));
+        auto& ref = *::new (ptr) T(std::forward<Args>(args)...);
         ++m_size;
         return ref;
     }
@@ -3337,8 +3370,8 @@ private:
     void do_erase(group_slot at, value_idx_type value_idx_to_remove, std::uint64_t mh, Op handle_erased_value) {
         static_assert(!is_view_v, "map_view and set_view are read only");
         // both values are needed once the slot is freed; start fetching them now to overlap the latencies
-        ANKERL_UNORDERED_DENSE_PREFETCH(&m_values[value_idx_to_remove]);
-        ANKERL_UNORDERED_DENSE_PREFETCH(&m_values.back());
+        ANKERL_UNORDERED_DENSE_PREFETCH(std::addressof(m_values[value_idx_to_remove]));
+        ANKERL_UNORDERED_DENSE_PREFETCH(std::addressof(m_values.back()));
 
         erase_group_slot(at.group_idx, at.lane, mh);
         auto&& erased_value = std::move(m_values[value_idx_to_remove]);
@@ -3447,6 +3480,12 @@ private:
         }
         return {begin() + static_cast<difference_type>(value_idx), true};
     }
+
+    // Whether do_insert_range() can take elements of type Ref, which is what the iterator returns.
+    template <typename Ref>
+    static constexpr bool can_read_ahead_v =
+        std::is_same_v<detail::remove_cvref_t<Ref>, value_type> ||
+        (std::is_convertible_v<std::remove_reference_t<Ref> const&, value_type> && std::is_convertible_v<Ref, value_type>);
 
     // The pipelined half of insert(first, last); see the comment there for what it buys.
     //
@@ -3952,7 +3991,7 @@ private:
                     auto const lane = first_lane(remaining);
                     auto const value_idx = group.m_index[lane];
                     if (m_equal(*first, get_key(m_values[value_idx]))) {
-                        element = &m_values[value_idx];
+                        element = std::addressof(m_values[value_idx]);
                         break;
                     }
                     remaining &= remaining - 1;
@@ -3962,7 +4001,7 @@ private:
                     // which is what keeps the common path straight.
                     auto const r = probe_after_home(*first, word[i], word[i] & 7U, group, home[i]);
                     if (r.found) {
-                        element = &m_values[r.value_idx];
+                        element = std::addressof(m_values[r.value_idx]);
                     }
                 }
                 if (element != nullptr) {
@@ -4419,10 +4458,12 @@ public:
     //
     // Only for an iterator that can be walked twice. An input iterator is single-pass, so reading
     // ahead would mean buffering the elements, and those copies would cost more than the prefetch
-    // saves; such a range takes the plain loop.
+    // saves; such a range takes the plain loop. So does one whose elements only convert to value_type
+    // explicitly or by being moved: reading ahead for the hash needs an implicit conversion that
+    // leaves the element as it is.
     template <class InputIt>
     void insert(InputIt first, InputIt last) {
-        if constexpr (detail::is_forward_iterator_v<InputIt>) {
+        if constexpr (detail::is_forward_iterator_v<InputIt> && can_read_ahead_v<decltype(*first)>) {
             do_insert_range(first, last);
         } else {
             for (; first != last; ++first) {
