@@ -189,6 +189,15 @@ TEST_CASE("move_assignment_that_throws_leaves_a_usable_table") {
     }
 
     test::require_empty_table_answers(target);
+    // The source holds no keys that have been moved from: an erase would not find their slots.
+    test::require_empty_table_answers(source); // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
+
+    source = filled_with(200, 1);
+    {
+        auto const guard = move_countdown_guard(100);
+        REQUIRE_THROWS_AS(throwing_move_map(std::move(source), throwing_move_alloc(2)), std::runtime_error);
+    }
+    test::require_empty_table_answers(source); // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
 }
 
 // The recovery has one more corner, and it is the only one where the *bucket* array is what the
@@ -259,6 +268,95 @@ TEST_CASE("copy_assignment_that_cannot_allocate_leaves_a_usable_table") {
     SUBCASE("segmented map") {
         require_assignment_survives_every_allocation_failure<assign_bombing_segmented_map>();
     }
+}
+
+// A move between allocators that differ and stay where they are allocates for the values and for the
+// index. The values used to move first, so an index that could not be allocated left the source with
+// a full index over no values: the next inserts went into its last free slots, and the one after
+// that looked for a free slot forever.
+namespace {
+
+// Fails like bombing_allocator, and compares by id like std::pmr::polymorphic_allocator.
+template <typename T>
+struct bombing_id_allocator {
+    using value_type = T;
+    int m_id;
+
+    explicit bombing_id_allocator(int id)
+        : m_id(id) {}
+    template <typename U>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    bombing_id_allocator(bombing_id_allocator<U> const& other) noexcept
+        : m_id(other.m_id) {}
+
+    auto allocate(std::size_t n) -> T* {
+        return test::bombing_allocator<T>().allocate(n);
+    }
+    void deallocate(T* p, std::size_t n) {
+        test::bombing_allocator<T>().deallocate(p, n);
+    }
+    friend auto operator==(bombing_id_allocator a, bombing_id_allocator b) noexcept -> bool {
+        return a.m_id == b.m_id;
+    }
+    friend auto operator!=(bombing_id_allocator a, bombing_id_allocator b) noexcept -> bool {
+        return a.m_id != b.m_id;
+    }
+};
+
+template <typename Map>
+void require_usable(Map& map) {
+    for (int i = 0; i < static_cast<int>(map.size()); ++i) {
+        REQUIRE(map.contains(i));
+    }
+    map.clear();
+    for (int i = 0; i < 1000; ++i) {
+        map[i] = i;
+    }
+    test::require_holds(map, 1000);
+}
+
+template <typename Map>
+void require_move_survives_every_allocation_failure() {
+    using alloc_t = typename Map::allocator_type;
+    for (bool const construct : {false, true}) {
+        auto failures = 0;
+        auto completed = false;
+        for (int budget = 0; budget < 1000 && !completed; ++budget) {
+            auto source = Map(0, alloc_t(1));
+            for (int i = 0; i < 200; ++i) {
+                source[i] = i;
+            }
+            auto target = Map(0, alloc_t(2));
+            target[0] = 0;
+            try {
+                auto const bomb = test::bomb_after(budget);
+                if (construct) {
+                    auto const moved = Map(std::move(source), alloc_t(2));
+                    completed = moved.size() == 200;
+                } else {
+                    target = std::move(source);
+                    completed = target.size() == 200;
+                }
+            } catch (std::bad_alloc const&) {
+                ++failures;
+                // nothing has moved yet when memory runs out
+                // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved)
+                REQUIRE(source.size() == 200);
+            }
+            require_usable(source); // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
+            require_usable(target);
+        }
+        REQUIRE(failures > 0);
+        REQUIRE(completed);
+    }
+}
+
+} // namespace
+
+TEST_CASE("move_that_cannot_allocate_leaves_two_usable_tables") {
+    using alloc_t = bombing_id_allocator<assign_pair_t>;
+    require_move_survives_every_allocation_failure<assign_map_of<alloc_t>>();
+    require_move_survives_every_allocation_failure<assign_segmented_map_of<alloc_t>>();
 }
 
 #endif

@@ -169,6 +169,38 @@ TEST_CASE("table_copy_assignment_takes_the_allocator_for_both_halves") {
     REQUIRE(source_counts.deallocations == source_counts.allocations);
 }
 
+// The same for a move assignment. m_values follows pocma on its own, and the index used to be taken
+// over without the allocator it came from, so it was given back to the target's old one.
+TEST_CASE("table_move_assignment_takes_the_allocator_for_both_halves") {
+    auto source_counts = test::alloc_counts{};
+    auto target_counts = test::alloc_counts{};
+    auto check = [&](auto tag) {
+        using map_type = typename decltype(tag)::type;
+        auto source = test::filled<map_type>(200, pocma(1, &source_counts));
+        auto target = test::filled<map_type>(50, pocma(2, &target_counts));
+
+        target = std::move(source);
+
+        REQUIRE(target.get_allocator().m_id == 1);
+        test::require_holds(target, 200);
+        auto const before = target_counts.allocations;
+        target.reserve(20000);
+        REQUIRE(target_counts.allocations == before);
+        test::require_holds(target, 200);
+    };
+
+    SUBCASE("map") {
+        check(tag_of<map_of<pocma>>{});
+    }
+    SUBCASE("segmented map") {
+        check(tag_of<segmented_map_of<pocma>>{});
+    }
+    REQUIRE(target_counts.allocations > 0);
+    REQUIRE(target_counts.deallocations == target_counts.allocations);
+    REQUIRE(source_counts.allocations > 0);
+    REQUIRE(source_counts.deallocations == source_counts.allocations);
+}
+
 // Item 4 of #174. An extended move constructor has to use the allocator it was handed, whatever
 // the allocator says about propagation. This one used to construct empty and then move-assign,
 // and assignment asks propagate_on_container_move_assignment instead -- so with a propagating
