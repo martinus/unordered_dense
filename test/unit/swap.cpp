@@ -5,7 +5,9 @@
 #include <app/print.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -92,7 +94,49 @@ auto operator!=(allocation_counting_allocator<T> const& /*a*/, allocation_counti
     return false;
 }
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+bool g_hash_assignment_throws = false;
+
+struct hash_that_throws_when_assigned {
+    hash_that_throws_when_assigned() = default;
+    hash_that_throws_when_assigned(hash_that_throws_when_assigned const&) = default;
+    ~hash_that_throws_when_assigned() = default;
+    auto operator=(hash_that_throws_when_assigned const& /*other*/) -> hash_that_throws_when_assigned& {
+        if (g_hash_assignment_throws) {
+            throw std::runtime_error("hash assignment");
+        }
+        return *this;
+    }
+    auto operator()(int i) const noexcept -> std::uint64_t {
+        return ankerl::unordered_dense::hash<int>{}(i);
+    }
+};
+
 } // namespace
+
+// The index was exchanged before the hash, and the shift that goes with it after. A hash whose swap
+// throws in between left a map reading outside of the smaller index.
+TEST_CASE("swap_with_a_hash_that_throws_leaves_both_maps_as_they_were") {
+    using map_t = ankerl::unordered_dense::map<int, int, hash_that_throws_when_assigned>;
+    auto large = map_t();
+    for (int i = 0; i < 5000; ++i) {
+        large[i] = i;
+    }
+    auto small = map_t();
+    small[1] = 2;
+
+    g_hash_assignment_throws = true;
+    REQUIRE_THROWS_AS(large.swap(small), std::runtime_error);
+    g_hash_assignment_throws = false;
+
+    REQUIRE(large.size() == 5000);
+    REQUIRE(small.size() == 1);
+    REQUIRE(small.at(1) == 2);
+    for (int i = 0; i < 5000; ++i) {
+        REQUIRE(large.at(i) == i);
+        REQUIRE(small.count(i) == (i == 1 ? 1 : 0));
+    }
+}
 
 // swap() went through the generic std::swap, so it move-assigned three times and each of those handed the moved-from
 // map a fresh set of buckets. Exchanging what two maps already own needs no allocation at all.
