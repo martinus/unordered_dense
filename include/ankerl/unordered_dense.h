@@ -1770,12 +1770,15 @@ public:
     static constexpr bool nothrow_move_assignable =
         traits::propagate_on_container_move_assignment::value || traits::is_always_equal::value;
 
-    // Takes other's array. Only for two storages with equal allocators, which is the only way the
-    // table moves one into another: a fresh array built from this one's allocator, or a move
-    // assignment it has already checked.
+    // Takes other's array, and its allocator if that propagates on move assignment. Otherwise the
+    // two allocators have to be equal: a fresh array built from this one's allocator, or a move
+    // assignment that has already checked.
     void take(group_storage& other) noexcept {
         if (this != &other) {
             clear();
+            if constexpr (traits::propagate_on_container_move_assignment::value) {
+                alloc() = allocator_type(other.alloc()); // it only has to be move assignable
+            }
             steal(other);
         }
     }
@@ -2838,10 +2841,10 @@ private:
         return shifts;
     }
 
-    // assumes m_values has data, m_buckets=m_buckets_end=nullptr, m_shifts is INITIAL_SHIFTS
+    // assumes m_buckets is empty. m_values may still be empty as well: only other is asked, so that a
+    // move can copy the index before it touches the values.
     void copy_buckets(table const& other) {
-        // assumes m_values has already the correct data copied over.
-        if (empty()) {
+        if (other.empty()) {
             // Nothing to index, so stay in the state a default constructed table is in and let the
             // first insert allocate. Copying an empty table therefore allocates nothing either.
             m_shifts = initial_shifts;
@@ -2892,35 +2895,79 @@ private:
     // it does. Its twin for copies is above.
     // NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved) -- moved from member by member
     void move_everything_from(table&& other) {
+        if constexpr (!std::allocator_traits<allocator_type>::propagate_on_container_move_assignment::value) {
+            if (!(get_allocator() == other.get_allocator())) {
+                move_elements_from(other);
+                return;
+            }
+        }
+        // m_values takes other's memory, and m_buckets the index with it.
         m_values = std::move(other.m_values);
         other.m_values.clear();
+        m_buckets.take(other.m_buckets);
+        other.m_buckets.clear();
+        m_max_bucket_capacity = std::exchange(other.m_max_bucket_capacity, 0);
+        m_group_mask = std::exchange(other.m_group_mask, 0);
+        m_shifts = std::exchange(other.m_shifts, initial_shifts);
+        m_max_load_factor = std::exchange(other.m_max_load_factor, default_max_load_factor);
+        m_hash = std::exchange(other.m_hash, {});
+        m_equal = std::exchange(other.m_equal, {});
+        // The exchanges above leave "other" exactly as a default constructed table looks, so it
+        // is already usable and does not need buckets handed back to it. It used to get a
+        // freshly allocated set here, which is an allocation -- and a way to throw -- inside an
+        // operation that is otherwise noexcept and needs neither.
+    }
 
-        // we can only reuse m_buckets when both maps have the same allocator!
-        if (get_allocator() == other.get_allocator()) {
-            m_buckets.take(other.m_buckets);
-            other.m_buckets.clear();
-            m_max_bucket_capacity = std::exchange(other.m_max_bucket_capacity, 0);
-            m_group_mask = std::exchange(other.m_group_mask, 0);
-            m_shifts = std::exchange(other.m_shifts, initial_shifts);
-            m_max_load_factor = std::exchange(other.m_max_load_factor, default_max_load_factor);
-            m_hash = std::exchange(other.m_hash, {});
-            m_equal = std::exchange(other.m_equal, {});
-            // The exchanges above leave "other" exactly as a default constructed table looks, so it
-            // is already usable and does not need buckets handed back to it. It used to get a
-            // freshly allocated set here, which is an allocation -- and a way to throw -- inside an
-            // operation that is otherwise noexcept and needs neither.
-        } else {
-            // set max_load_factor *before* copying the other's buckets, so we have the same behavior
-            m_max_load_factor = other.m_max_load_factor;
+    // Move assignment between allocators that differ and stay where they are: nothing can be taken
+    // over, so the index is copied and the values move one at a time. The values go last, because
+    // everything before them can throw as well and leaves other as it was. With the values first, an
+    // index that could not be allocated left other with a full index over no values, where a later
+    // insert looks for a free slot forever.
+    void move_elements_from(table& other) {
+        m_max_load_factor = other.m_max_load_factor;
+        m_hash = other.m_hash;
+        m_equal = other.m_equal;
+        copy_buckets(other); // sets m_buckets, m_max_bucket_capacity, m_group_mask and m_shifts
+        m_values.clear();
+        other.move_values_to(m_values);
+        other.m_values.clear();
+        other.clear_buckets(); // which leaves other empty and usable, with the memory it had
+    }
 
-            // copy_buckets sets m_buckets, m_num_buckets, m_max_bucket_capacity, m_shifts
-            copy_buckets(other);
-            // clear's the other's buckets so other is now already usable.
-            other.clear_buckets();
-            m_hash = other.m_hash;
-            m_equal = other.m_equal;
+    // Moves all values into `to`, which is empty and has another allocator. Running out of memory for
+    // them leaves *this as it was. If a value's own move throws, *this ends up empty: some of its keys
+    // have been moved from by then, and the index would still name them.
+    void move_values_to(value_container_type& to) {
+        if constexpr (has_reserve<value_container_type>) {
+            to.reserve(m_values.size());
         }
-        // map "other" is now already usable, it's empty.
+        auto move_all = [&] {
+            for (auto& value : m_values) {
+                to.emplace_back(std::move(value));
+            }
+        };
+        if constexpr (ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()) {
+            try {
+                move_all();
+            } catch (...) {
+                reset_to_empty();
+                throw;
+            }
+        } else {
+            move_all();
+        }
+    }
+
+    // other's values for a table with this allocator: its memory if the allocators are equal.
+    [[nodiscard]] static auto take_values(table& other, allocator_type const& alloc) -> value_container_type {
+        if constexpr (!std::allocator_traits<allocator_type>::is_always_equal::value) {
+            if (!(alloc == other.get_allocator())) {
+                auto values = value_container_type(alloc);
+                other.move_values_to(values);
+                return values;
+            }
+        }
+        return value_container_type(std::move(other.m_values), alloc);
     }
 
     // Back to what a default constructed table holds. An assignment gives the buckets back before
@@ -4085,22 +4132,42 @@ public:
         std::is_nothrow_constructible_v<value_container_type, value_container_type&&, allocator_type const&> &&
         std::is_nothrow_constructible_v<bucket_container_type, bucket_container_type&&, allocator_type const&> &&
         std::is_nothrow_move_constructible_v<Hash> && std::is_nothrow_move_constructible_v<KeyEqual>)
-        : m_values(std::move(other.m_values), alloc)
-        , m_buckets(std::move(other.m_buckets), alloc)
+        : table(std::move(other), copy_index_if_unequal(bucket_container_type(alloc), other, alloc), alloc) {}
+
+private:
+    // What the constructor above has to allocate for the index, done before a value moves: with the
+    // values first, an index that could not be allocated left other with a full index over no values.
+    [[nodiscard]] static auto copy_index_if_unequal(bucket_container_type&& index, // NOLINT
+                                                    table const& other,
+                                                    allocator_type const& alloc) -> bucket_container_type&& {
+        if constexpr (!std::allocator_traits<allocator_type>::is_always_equal::value) {
+            if (!(alloc == other.get_allocator())) {
+                index.assign(other.m_buckets);
+            }
+        }
+        return std::move(index);
+    }
+
+    // The rest of that constructor. index is empty if other's own is to be taken.
+    // NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved) -- moved from member by member
+    table(table&& other, bucket_container_type&& index, allocator_type const& alloc)
+        : m_values(take_values(other, alloc))
+        , m_buckets(index.empty() ? std::move(other.m_buckets) : std::move(index), alloc)
         , m_max_bucket_capacity(std::exchange(other.m_max_bucket_capacity, 0))
         , m_group_mask(std::exchange(other.m_group_mask, 0))
         , m_max_load_factor(std::exchange(other.m_max_load_factor, default_max_load_factor))
         , m_hash(std::move(other.m_hash))
         , m_equal(std::move(other.m_equal))
         , m_shifts(std::exchange(other.m_shifts, initial_shifts)) {
-        // When the allocators differ the two containers above moved element by element, so other
-        // still holds them. Either way it has to come out of this as an empty, usable table, which
-        // the exchanges above have already made the rest of it -- and an empty table needs no
-        // buckets, so this hands nothing back to it.
+        // When the allocators differ the values moved element by element, so other still holds them
+        // and its index. Either way it has to come out of this as an empty, usable table, which the
+        // exchanges above have already made the rest of it -- and an empty table needs no buckets, so
+        // this hands nothing back to it.
         other.m_values.clear();
         other.m_buckets.clear();
     }
 
+public:
     table(std::initializer_list<value_type> ilist,
           std::size_t bucket_count = 0,
           Hash const& hash = Hash(),

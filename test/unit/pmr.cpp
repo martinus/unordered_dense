@@ -215,18 +215,13 @@ TEST_CASE("pmr_move_different_mr") {
     REQUIRE(mr2.num_allocs() == populated_table);
     REQUIRE(mr2.num_deallocs() == 0);
 
-    // The total, not one comparison per resource -- that split is only how libstdc++ and Apple's
-    // libc++ happen to land. Two comparisons are made in all three standard libraries this is
-    // built against: table's own "same allocator?" check, and one inside std::vector's move
-    // assignment. pmr counts each against its left operand, and that is the half nothing pins
-    // down: table always asks mr1, while vector asks the source (mr2) under libstdc++ and the
-    // target (mr1) under libc++ 18. Same two comparisons, split 1/1 on one and 2/0 on the other.
+    // One comparison, table's own "same allocator?" check, which asks mr1. The elements are then moved
+    // one by one, so std::vector's move assignment, which would compare again, is not involved.
     //
-    // Kept as an equality rather than relaxed to "at least one", because the count is what would
-    // notice a redundant allocator comparison being added to the move path, and because all three
-    // libraries do agree on it. A fourth that does not will say so here, which is the useful
-    // outcome -- it is how the 2/0 split was found in the first place.
-    REQUIRE(mr1.num_is_equals() + mr2.num_is_equals() == 2);
+    // An equality rather than "at least one", because the count is what would notice a redundant
+    // allocator comparison being added to the move path.
+    REQUIRE(mr1.num_is_equals() == 1);
+    REQUIRE(mr2.num_is_equals() == 0);
 }
 
 TEST_CASE("pmr_move_same_mr") {
