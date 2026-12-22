@@ -2181,6 +2181,19 @@ private:
         std::is_nothrow_move_assignable_v<value_container_type> && bucket_container_type::nothrow_move_assignable &&
         std::is_nothrow_move_assignable_v<Hash> && std::is_nothrow_move_assignable_v<KeyEqual>;
 
+    // A hash that says it does not throw, which this library's do, gets none of the code that keeps the
+    // table usable when it does throw.
+    // Functions and not constants, because MSVC evaluates a constant when it sees the class, also for a
+    // key that has no operator== and a map that is only named.
+    static constexpr auto hash_is_nothrow() -> bool {
+        return !ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS() || noexcept(std::declval<Hash const&>()(std::declval<Key const&>()));
+    }
+    static constexpr auto probe_is_nothrow() -> bool {
+        return !ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS() ||
+               (hash_is_nothrow() &&
+                noexcept(std::declval<KeyEqual const&>()(std::declval<Key const&>(), std::declval<Key const&>())));
+    }
+
 public:
     using key_type = Key;
     using value_type = typename value_container_type::value_type;
@@ -3194,8 +3207,7 @@ private:
     // then resets every group, which is right from whatever state this stopped in. A hash that
     // throws leaves the index half emptied: reset it, drop the values, and pass the exception on.
     [[nodiscard]] auto clear_slots_of_values() -> bool {
-        if constexpr (ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS() &&
-                      !noexcept(std::declval<Hash const&>()(std::declval<key_type const&>()))) {
+        if constexpr (!hash_is_nothrow()) {
             try {
                 return clear_slots_of_values_unguarded();
             } catch (...) {
@@ -3345,6 +3357,31 @@ private:
         }
     }
 
+    // A new index with these shifts over m_values. If this throws, the table keeps the index it had: a
+    // hash that may throw gets the old one kept until the new one is complete.
+    void rebuild_index(std::uint8_t shifts) {
+        if constexpr (hash_is_nothrow()) {
+            allocate_buckets_from_shift(shifts);
+            fill_buckets_from_values();
+        } else {
+            auto old = bucket_container_type(m_buckets.get_allocator());
+            old.take(m_buckets);
+            auto const old_capacity = m_max_bucket_capacity;
+            auto const old_mask = m_group_mask;
+            auto const old_shifts = m_shifts;
+            try {
+                allocate_buckets_from_shift(shifts);
+                fill_buckets_from_values();
+            } catch (...) {
+                m_buckets.take(old);
+                m_max_bucket_capacity = old_capacity;
+                m_group_mask = old_mask;
+                m_shifts = old_shifts;
+                throw;
+            }
+        }
+    }
+
     ANKERL_UNORDERED_DENSE_NOINLINE void increase_size() {
         if (m_max_bucket_capacity == max_bucket_count()) {
             // remove the value again, we can't add it!
@@ -3359,15 +3396,14 @@ private:
         // unordered containers promise for inserting a single element.
         if constexpr (ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()) {
             try {
-                allocate_buckets_from_shift(static_cast<std::uint8_t>(m_shifts - 1));
+                rebuild_index(static_cast<std::uint8_t>(m_shifts - 1));
             } catch (...) {
                 m_values.pop_back();
                 throw;
             }
         } else {
-            allocate_buckets_from_shift(static_cast<std::uint8_t>(m_shifts - 1));
+            rebuild_index(static_cast<std::uint8_t>(m_shifts - 1));
         }
-        fill_buckets_from_values();
     }
 
     // As increase_size(), for merge(), which has not appended the new element yet.
@@ -3375,15 +3411,27 @@ private:
         if (m_max_bucket_capacity == max_bucket_count()) {
             on_error_bucket_overflow();
         }
-        allocate_buckets_from_shift(static_cast<std::uint8_t>(m_shifts - 1));
-        fill_buckets_from_values();
+        rebuild_index(static_cast<std::uint8_t>(m_shifts - 1));
+    }
+
+    // The hash that finish_erase() needs to move the last value into the hole. A hash that may throw is
+    // asked before the erase changes anything. One that does not is asked by finish_erase(), when both
+    // values have arrived in the cache, and what is passed on is empty: a zero cost an instruction.
+    struct hash_later {};
+    [[nodiscard]] auto hash_of_back([[maybe_unused]] value_idx_type value_idx_to_remove) const {
+        if constexpr (hash_is_nothrow()) {
+            return hash_later{};
+        } else {
+            return value_idx_to_remove == m_values.size() - 1 ? std::uint64_t{} : mixed_hash(get_key(m_values.back()));
+        }
     }
 
     // Closes the hole that the erased value left in m_values, by moving the last value into it and repointing that
     // value's bucket. Runs after the erased value has been handed over, and has to run even when handing it over threw:
     // by that point the bucket is already gone, so leaving the value in place would mean size() counts an element that
-    // nothing can find.
-    void finish_erase(value_idx_type value_idx_to_remove) {
+    // nothing can find. mh_back is hash_of_back()'s, from before the bucket went.
+    template <typename HashOfBack>
+    void finish_erase(value_idx_type value_idx_to_remove, [[maybe_unused]] HashOfBack mh_back) {
         static_assert(!is_view_v, "map_view and set_view are read only");
         if (value_idx_to_remove != m_values.size() - 1) {
             // no luck, we'll have to replace the value with the last one and update the index accordingly
@@ -3392,8 +3440,11 @@ private:
 
             // update the value index of the moved entry
             auto const values_idx_back = static_cast<value_idx_type>(m_values.size() - 1);
-            auto const mh = mixed_hash(get_key(val));
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
+            if constexpr (hash_is_nothrow()) {
+                repoint_value(mixed_hash(get_key(val)), values_idx_back, value_idx_to_remove);
+            } else {
+                repoint_value(mh_back, values_idx_back, value_idx_to_remove);
+            }
         }
         m_values.pop_back();
     }
@@ -3407,6 +3458,7 @@ private:
         ANKERL_UNORDERED_DENSE_PREFETCH(std::addressof(m_values[value_idx_to_remove]));
         ANKERL_UNORDERED_DENSE_PREFETCH(std::addressof(m_values.back()));
 
+        auto const mh_back = hash_of_back(value_idx_to_remove);
         erase_group_slot(at.group_idx, at.lane, mh);
         auto&& erased_value = std::move(m_values[value_idx_to_remove]);
 
@@ -3416,14 +3468,14 @@ private:
             try {
                 handle_erased_value(std::move(erased_value));
             } catch (...) {
-                finish_erase(value_idx_to_remove);
+                finish_erase(value_idx_to_remove, mh_back);
                 throw;
             }
         } else {
             handle_erased_value(std::move(erased_value));
         }
 
-        finish_erase(value_idx_to_remove);
+        finish_erase(value_idx_to_remove, mh_back);
     }
 
     template <typename K, typename Op>
@@ -3702,8 +3754,10 @@ private:
         for (auto k = n; k > keep; --k) {
             m_values.pop_back();
         }
-        clear_buckets();
-        fill_buckets_from_values();
+        fill_or_reset([&] { // the hash may throw, and the index it had names values that are gone
+            clear_buckets();
+            fill_buckets_from_values();
+        });
     }
 
     // As above for the path that has gaps to close first. Kept apart from it because the walk's
@@ -4721,8 +4775,20 @@ public:
         // we have to instantiate the value_type to be able to access the key.
         // 1. emplace_back the object so it is constructed. 2. If the key is already there, pop it later in the loop.
         auto& key = get_key(m_values.emplace_back(std::forward<Args>(args)...));
-        auto const mh = mixed_hash(key);
-        auto r = probe(key, mh);
+        auto mh = std::uint64_t{};
+        auto r = probe_result{};
+        if constexpr (probe_is_nothrow()) {
+            mh = mixed_hash(key);
+            r = probe(key, mh);
+        } else {
+            try {
+                mh = mixed_hash(key);
+                r = probe(key, mh);
+            } catch (...) {
+                m_values.pop_back(); // no slot names it yet
+                throw;
+            }
+        }
         if (r.found) {
             m_values.pop_back(); // value was already there, so get rid of it
             move_home(r.group_idx, r.lane, mh);
@@ -5422,8 +5488,9 @@ public:
         // Before the index is touched, because it may allocate and throw, with realloc_vector for one.
         m_values.shrink_to_fit();
         auto const shifts = calc_shifts_for_size((std::max)(count, size()));
-        if (shifts != m_shifts) {
-            allocate_buckets_from_shift(shifts);
+        // The same size takes a new array as well if the hash may throw, to have the old one to go back to.
+        if (shifts != m_shifts || (!hash_is_nothrow() && !m_buckets.empty())) {
+            rebuild_index(shifts);
         } else if (m_buckets.empty()) {
             // Nothing allocated and nothing to index: stay in the state a default constructed
             // table is in, so that rehash() on an empty map still allocates nothing.
@@ -5435,8 +5502,8 @@ public:
             // one, so the only thing that repairs the drift did nothing. It is also what the
             // standard asks for -- rehash(n) sets the bucket count and *then* rehashes.
             clear_buckets();
+            fill_buckets_from_values();
         }
-        fill_buckets_from_values();
     }
 
     void reserve(std::size_t capa) {
@@ -5447,8 +5514,7 @@ public:
         }
         auto shifts = calc_shifts_for_size((std::max)(capa, size()));
         if (0 == bucket_count() || shifts < m_shifts) {
-            allocate_buckets_from_shift(shifts);
-            fill_buckets_from_values();
+            rebuild_index(shifts);
         }
     }
 

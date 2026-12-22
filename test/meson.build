@@ -109,6 +109,7 @@ test_sources = [
     'unit/std_hash.cpp',
     'unit/swap.cpp',
     'unit/table_allocators.cpp',
+    'unit/throwing_hash.cpp',
     'unit/transparent.cpp',
     'unit/try_emplace.cpp',
     'unit/tuple_hash.cpp',

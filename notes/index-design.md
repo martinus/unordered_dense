@@ -141,6 +141,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [A hint for `back()`'s slot, so the erase after an insert does not hash the moved key: string churn 2-8% faster at no bytes per entry, integer keys gain nothing](#a-hint-for-backs-slot-so-the-erase-after-an-insert-does-not-hash-the-moved-key-string-churn-2-8-faster-at-no-bytes-per-entry-integer-keys-gain-nothing) · 2026-11-10 · open
   - [Growing the index 4x while it is small: the load factor trade again, rejected](#growing-the-index-4x-while-it-is-small-the-load-factor-trade-again-rejected) · 2026-11-10 · rejected
   - [clear(clear_mode::sparse) costs what the table holds, not the largest size it had (#381): below one entry per 16 groups each entry is emptied by its own walk, 5-10000x faster for a few entries in a large table, up to 2.2x slower for 1 KB keys just past the threshold](#clearclear_modesparse-costs-what-the-table-holds-not-the-largest-size-it-had-381-below-one-entry-per-16-groups-each-entry-is-emptied-by-its-own-walk-5-10000x-faster-for-a-few-entries-in-a-large-table-up-to-22x-slower-for-1-kb-keys-just-past-the-threshold) · 2026-11-09 · kept
+  - [A hash that throws leaves the map usable: nothing for a `noexcept` hash, 0-4% on an erase and insert for one that is not](#a-hash-that-throws-leaves-the-map-usable-nothing-for-a-noexcept-hash-0-4-on-an-erase-and-insert-for-one-that-is-not) · 2026-12-22 · kept
 - [The rehash and its pipeline](#the-rehash-and-its-pipeline)
   - [Indexing the value container in the rehash cost clang a memory latency per element](#indexing-the-value-container-in-the-rehash-cost-clang-a-memory-latency-per-element) · 2026-09-05 · kept
   - [The rehash loop pipelined, and the partitioned rehash it was measured against](#the-rehash-loop-pipelined-and-the-partitioned-rehash-it-was-measured-against) · 2026-09-06 · kept
@@ -158,6 +159,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [`visit()` re-measured across the cache boundary: the cache-resident loss is a hit-rate effect](#visit-re-measured-across-the-cache-boundary-the-cache-resident-loss-is-a-hit-rate-effect) · 2026-09-13 · info
   - [`replace()` + `extract()` as the way to unique a vector, and the duplicate rate that turns it over](#replace--extract-as-the-way-to-unique-a-vector-and-the-duplicate-rate-that-turns-it-over) · 2026-09-13 · info
   - [Loading a map from its values and its index: an owning load is 3-17x faster than building at 1M-64M entries and a view costs 0.85 ns per entry to check, but the slot check is most of an owning load, so the owning constructor takes `trust` too](#loading-a-map-from-its-values-and-its-index-an-owning-load-is-3-17x-faster-than-building-at-1m-64m-entries-and-a-view-costs-085-ns-per-entry-to-check-but-the-slot-check-is-most-of-an-owning-load-so-the-owning-constructor-takes-trust-too) · 2026-10-02 · kept
+  - [`merge()` makes room before it takes an element: 0.98-1.03 of the instructions](#merge-makes-room-before-it-takes-an-element-098-103-of-the-instructions) · 2026-12-22 · kept
 - [The hash function](#the-hash-function)
   - [The string hash restructured: independent blocks from 17 to 144 bytes](#the-string-hash-restructured-independent-blocks-from-17-to-144-bytes) · 2026-09-06 · kept
   - [The last structural lever on the hash, taken and found to weigh nothing](#the-last-structural-lever-on-the-hash-taken-and-found-to-weigh-nothing) · 2026-09-07 · rejected
@@ -2515,8 +2517,9 @@ What it does not say: what the 3-6% instructions cost in time on an idle machine
 
 What an erase costs in `unordered_dense` and what was tried to make it cheaper: the backfill that re-finds the moved value's slot by a second hash, the drift a churned table builds up, and the round trips and prefetches on the erase path. The slot back-pointer that removes the second hash lost twice, because the insert pays what the erase saves. `move_home` is the one drift repair kept.
 
-**Where it stands** (as of 2026-11-09)
+**Where it stands** (as of 2026-12-22)
 
+- A hash that is not `noexcept` hashes `back()` before the erase changes anything, so that a throw loses nothing: kept, 0-4% on an erase and insert, nothing for a `noexcept` hash ([A hash that throws leaves the map usable](#a-hash-that-throws-leaves-the-map-usable-nothing-for-a-noexcept-hash-0-4-on-an-erase-and-insert-for-one-that-is-not)).
 - `clear(clear_mode::sparse)` empties each entry by its own walk below one entry per 16 groups, and resets every group otherwise or after one visit per group: kept. A few entries in a large table clear 5-10000x faster; 1 KB keys just past the threshold up to 2.2x slower. Plain `clear()` is unchanged and never hashes, so it works after keys were moved out (#381, [clear(clear_mode::sparse) costs what the table holds](#clearclear_modesparse-costs-what-the-table-holds-not-the-largest-size-it-had-381-below-one-entry-per-16-groups-each-entry-is-emptied-by-its-own-walk-5-10000x-faster-for-a-few-entries-in-a-large-table-up-to-22x-slower-for-1-kb-keys-just-past-the-threshold)).
 - Slot back-pointer: rejected, default and knob. String erase by key 0.893-0.915 from 50000 to 4000000, churn a wash, score 0.9870 clang / 0.9729 gcc, +18.6% live bytes on an integer map (#266, [A slot back-pointer, re-tested across the cache boundary](#a-slot-back-pointer-re-tested-across-the-cache-boundary-the-win-is-real-and-it-is-cancelled-by-the-inserts-that-put-the-elements-there)). With distance nibbles: geomean 0.959 ([Three on the value vector](#three-on-the-value-vector-the-one-part-nothing-had-touched-all-keeping-it-dense)).
 - The second hash is about 7 ns for an integer key and about 50 ns for a string key at a million entries ([Why a dense erase is not slow, and where it is](#why-a-dense-erase-is-not-slow-and-where-it-is)).
@@ -3181,6 +3184,25 @@ The ranking is the one both shared-host runs gave, so K = 16 stays: 4% under the
 
 **What this says and does not say.** The threshold is on `size()` and the group count only, so the result is the same on every run (#248) and `bucket_count()` never moves: "reserve once, then clear and refill" keeps its array. The per-entry clear leaves the index exactly as the reset does whenever the counters are what the table's own inserts and erases made them; it can leave a counter above zero where the reset would not in three cases: a counter that saturated at 255 and that the remaining entries do not pass (it stays 255, as it already did across erases), an index loaded through `trust::unchecked` or a checked load whose counters are higher than its entries need (the check verifies slots, not counters), and a key mutated in place whose new sequence happens to reach its slot. Each costs probe length, never a wrong answer, and `rehash()` or the next reset clears it. Its cost is the sum of the entries' probe lengths, which is what inserting them cost, capped at one visit per group: a table whose few survivors sit far from home (a review constructed 64 survivors 3072 groups deep) walks until the budget runs out and then resets. The budget caps the walk's group visits at what the reset writes; the visits are scattered and each hashes, where the reset writes in order, so it caps visits, not time (the review's "about 2x a reset" holds only for cheap hashes, unmeasured). Two compilers, one x86 machine; no ARM, no MSVC, and no instruction counts (`perf_event_paranoid` 4 in the container).
 
+### A hash that throws leaves the map usable: nothing for a `noexcept` hash, 0-4% on an erase and insert for one that is not
+
+*2026-12-22 · no issue · kept · Ryzen 9 7950X, clang 22 and gcc 16, `scripts/ab/perwl.sh` and a throwaway harness (one header per binary, alternated, pinned to core 2, desktop running)*
+
+A hash that threw while the index grew left the values without a complete index, one that threw while an erase repointed `back()` left an element that nothing finds, and one that threw in an `emplace` of something that is not the key yet left the value appended. All three are in 5.4.0. Now, only where the hash is not `noexcept`: a growth keeps the old index until the new one is complete and goes back to it, an erase hashes `back()` before it changes anything, and the `emplace` takes the value out again.
+
+The score's instructions are 1.0000 on all fifteen workloads under gcc and on fourteen under clang (string build 1.0001). Passing the early hash to `finish_erase` as a plain integer, also where it is not used, cost clang's string churn and insert/erase 0.1%, so it is an empty struct there.
+
+A hash that is this library's own without the `noexcept`, new over old, below 1.00 is faster, median time of 9 rounds (3 at 2000000) and instructions:
+
+| | clang time | clang instructions | gcc time | gcc instructions |
+|---|---|---|---|---|
+| `uint64_t` build, 1000 / 50000 / 2000000 | 0.98 / 0.99 / 1.01 | 1.001 / 1.000 / 1.000 | 1.00 / 1.00 / 0.99 | 1.000 / 1.000 / 1.000 |
+| `uint64_t` erase and insert | 1.04 / 1.04 / 1.03 | 1.047 / 1.045 / 1.027 | 1.03 / 0.98 / 1.00 | 1.026 / 1.024 / 1.013 |
+| string build | 1.00 / 0.99 / 1.01 | 1.000 / 1.000 / 1.000 | 1.00 / 1.00 / 1.01 | 1.000 / 1.000 / 1.000 |
+| string erase and insert | 1.02 / 1.01 / 1.02 | 1.026 / 1.017 / 1.006 | 1.03 / 1.02 / 0.99 | 1.025 / 1.016 / 1.006 |
+
+**What this says and does not say.** The times are from a machine that was not quiet, and a round spreads by 2-10%, so only the clang integer row is clearly above the noise. Not covered: an element whose own move assignment throws while an erase moves it, `replace_key()`, and a `merge()` whose hash throws in the very last step, where the source's index is rebuilt: the source is empty then.
+
 ## The rehash and its pipeline
 
 This section covers `fill_buckets_from_values`, the loop that places every value into a new index on growth or `rehash()`. Two changes shipped: the loop walks the value container with an iterator, and it hashes sixteen elements ahead and prefetches the target group. A radix-partitioned rehash was measured twice, once in `unordered_dense` and once ported into boost, and lost end to end both times because its scratch memory faults in on every growth.
@@ -3807,6 +3829,19 @@ What this says and does not say: one machine, one compiler, one key distribution
 **Later (2026-10-02):** the file and the page size are measured in [A map_view over a mapped file](#a-map_view-over-a-mapped-file-on-hugetlbfs-its-random-hits-are-102-116x-faster-than-on-the-files-4-kb-pages-from-4m-to-64m-entries-and-22-24x-at-1m-it-starts-in-4-ms-and-is-shared-so-hugetlbfs-is-worth-having-and-not-required-a-lazy-4-kb-mapping-of-a-file-not-in-the-page-cache-needs-87-s-for-its-first-100000-lookups-at-64m): a view on the file's 4 KB pages looks up at the owning map's speed from 4M entries up, and 2 MB pages are worth 1.03-1.13x there.
 
 What this says and does not say: a load from memory, not from a file; the 4M `uint64_t` row reads the unchecked load slower than the checked one on both compilers (6.85 against 6.36, 6.79 against 5.31), which nothing in the code explains, and is most likely where the allocator puts a fresh 27 MB index next to a 512 KB bitmap or without one -- unexplained, and the other three sizes agree with each other. The 1M and 4M rows of the build are in cache and out of it; the loads are bandwidth: 7 ns per entry at 64M is 27.5 bytes of values and index per entry (the RSS column), plus the page faults of the fresh index.
+
+### `merge()` makes room before it takes an element: 0.98-1.03 of the instructions
+
+*2026-12-22 · #422 · kept · Ryzen 9 7950X, clang 22 and gcc 16, `perf stat` on a throwaway harness, one header per binary*
+
+A failed allocation lost the element being moved: `place_element_at` appends the value and then grows the index. `merge()` now grows the index first, which is one compare per element taken. Instructions of the merge, new over old, below 1.00 is less work, half of the source's keys in both maps:
+
+| | 1000 | 200000 |
+|---|---|---|
+| `uint64_t`, clang / gcc | 1.000 / 1.006 | 1.015 / 1.011 |
+| string, clang / gcc | 0.997 / 1.026 | 0.983 / 1.011 |
+
+`replace()`, whose second half became a function of its own in the same change, reads 1.000 in all eight cells. Times were not taken.
 
 ## The hash function
 
