@@ -547,6 +547,16 @@ TEST_CASE("index_format_id") {
     static_assert(ud::map<iv_enum, int>::index_format_id == ud::map<std::uint64_t, int>::index_format_id);
     static_assert(ud::detail::hash_format_id<ud::hash<iv_enum>>() == ud::detail::integer_hash_format_id);
     static_assert(ud::detail::hash_format_id<ud::hash<int*>>() == 0);
+    // the same char is another integer where plain char is unsigned, and only there it gets its own id
+    enum class over_char : char {};
+    constexpr auto char_is_signed = std::is_signed_v<char>;
+    using u64_set = ud::set<std::uint64_t>;
+    static_assert((ud::set<char>::index_format_id == u64_set::index_format_id) == char_is_signed);
+    static_assert((ud::set<over_char>::index_format_id == u64_set::index_format_id) == char_is_signed);
+    static_assert((ud::set<std::pair<char, int>>::index_format_id == ud::set<std::pair<int, int>>::index_format_id) ==
+                  char_is_signed);
+    static_assert(ud::set<signed char>::index_format_id == u64_set::index_format_id);
+    static_assert(ud::set<unsigned char>::index_format_id == u64_set::index_format_id);
 }
 
 // The golden index files in data/index_format/, written on x86-64: a set<uint64_t> and a

@@ -37,6 +37,7 @@
 #include <cstdint>     // for uintptr_t
 #include <cstdlib>     // for abort
 #include <functional>  // for equal_to
+#include <limits>      // for numeric_limits
 #include <memory>      // for allocator
 #include <new>         // for bad_alloc
 #include <type_traits> // for true_type
@@ -159,9 +160,12 @@ public:
     }
 
     // Whether a request for n objects takes the huge page path. Deallocate has to make exactly the
-    // same decision from the same n, which is why it is a pure function of n and the types.
+    // same decision from the same n, which is why it is a pure function of n and the types. A size
+    // that does not fit into a size_t, or not once it is rounded up and aligned, is not one:
+    // std::allocator throws for it.
     [[nodiscard]] static constexpr auto is_huge(std::size_t n) noexcept -> bool {
-        return uses_huge_pages && n >= Threshold / sizeof(T) && n * sizeof(T) >= Threshold;
+        return uses_huge_pages && n >= Threshold / sizeof(T) &&
+               n <= ((std::numeric_limits<std::size_t>::max)() - 2 * huge_page_size) / sizeof(T) && n * sizeof(T) >= Threshold;
     }
 
 private:

@@ -2,11 +2,14 @@
 
 #include <app/doctest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <list>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -235,4 +238,51 @@ TEST_CASE("range_insert_into_a_populated_map") {
     for (uint64_t i = 1; i < 10000; i += 2) {
         REQUIRE(map.contains(range_insert_key(i + 100000)));
     }
+}
+
+namespace {
+
+struct explicit_id {
+    int value;
+
+    explicit explicit_id(int v)
+        : value(v) {}
+    auto operator==(explicit_id const& other) const -> bool {
+        return value == other.value;
+    }
+};
+
+struct explicit_id_hash {
+    auto operator()(explicit_id const& id) const noexcept -> std::size_t {
+        return static_cast<std::size_t>(id.value);
+    }
+};
+
+} // namespace
+
+// Reading ahead converts an element to look at its key. Where that takes an explicit conversion or
+// moves the element, the range goes in one by one instead; it did not compile from 5.0.0 to 5.4.0.
+TEST_CASE("range_insert_of_elements_that_do_not_convert_implicitly") {
+    auto const views = std::vector<std::string_view>{"a", "b", "a"};
+    auto const strings = ankerl::unordered_dense::set<std::string>(views.begin(), views.end());
+    REQUIRE(strings.size() == 2);
+    REQUIRE(strings.contains("b"));
+
+    auto const pairs = std::vector<std::pair<std::string_view, int>>{{"a", 1}, {"b", 2}, {"a", 3}};
+    auto const map = ankerl::unordered_dense::map<std::string, int>(pairs.begin(), pairs.end());
+    REQUIRE(map.size() == 2);
+    REQUIRE(map.at("a") == 1);
+
+    auto const numbers = std::vector<int>{1, 2, 3, 2};
+    auto const ids = ankerl::unordered_dense::set<explicit_id, explicit_id_hash>(numbers.begin(), numbers.end());
+    REQUIRE(ids.size() == 3);
+
+    auto from = std::unordered_map<int, std::unique_ptr<int>>();
+    for (int i = 0; i < 100; ++i) {
+        from.emplace(i, std::make_unique<int>(i));
+    }
+    auto const moved = ankerl::unordered_dense::map<int, std::unique_ptr<int>>(std::make_move_iterator(from.begin()),
+                                                                               std::make_move_iterator(from.end()));
+    REQUIRE(moved.size() == 100);
+    REQUIRE(*moved.at(42) == 42);
 }

@@ -152,7 +152,7 @@ For more information see the examples in `test/unit/transparent.cpp`.
 
 When an implementation for `std::hash` of a custom type is available, it is automatically used and assumed to be of low quality (thus `std::hash` is used, but an additional mixing step is performed).
 
-If your `std::hash` specialization is a high quality one, say so there and it is taken at its word - the extra mixing is then skipped, exactly as for a hash written in `ankerl::unordered_dense`. The fallback asks `hash_is_avalanching` like everything else, so either spelling of the marker works, and a `std::hash` you cannot edit can be named from outside ([Marking a Hash Avalanching From Outside](#marking-a-hash-avalanching-from-outside)):
+If your `std::hash` specialization is a high quality one, say so there and it is taken at its word - the extra mixing is then skipped, exactly as for a hash written in `ankerl::unordered_dense`. The fallback asks `hash_is_avalanching` like everything else, so either spelling of the marker works, and a `std::hash` you cannot edit can be named from outside ([Marking a Hash Avalanching From Outside](#marking-a-hash-avalanching-from-outside)). Pointers, smart pointers, strings, pairs and tuples always use the hash of this library; for an enum a marked `std::hash` is taken, and one without the marker is not:
 
 ```cpp
 template <>

@@ -89,6 +89,7 @@ test_sources = [
     'unit/not_copyable.cpp',
     'unit/not_moveable.cpp',
     'unit/pmr_move_with_allocators.cpp',
+    'unit/pointer_like_arguments.cpp',
     'unit/precomputed_hash.cpp',
     'unit/probe_termination.cpp',
     'unit/probe_wrap.cpp',

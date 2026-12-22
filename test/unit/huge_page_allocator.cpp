@@ -6,7 +6,9 @@
 #include <cstddef> // for size_t
 #include <cstdint> // for uint64_t, uintptr_t
 #include <functional>
+#include <limits>
 #include <memory> // for allocator_traits
+#include <new>    // for bad_alloc
 #include <type_traits>
 #include <utility> // for pair, move
 
@@ -187,4 +189,13 @@ TEST_CASE("huge_page_segmented_map_with_a_sized_segment_round_trips") {
     }
     REQUIRE(map.size() == n);
     REQUIRE(map.find(n * 2 - 1)->second == n * 2 - 1);
+}
+
+TEST_CASE("huge_page_allocator_size_overflow_throws") {
+    // the size in bytes wrapped around, and a block of a few MB came back
+    constexpr auto max = (std::numeric_limits<std::size_t>::max)();
+    auto longs = huge<std::uint64_t>();
+    REQUIRE_THROWS_AS((void)longs.allocate(max / 8 + (std::size_t{1} << 19U)), std::bad_alloc);
+    static_assert(!huge<char>::is_huge(max));
+    static_assert(!huge<char>::is_huge(max - huge<char>::huge_page_size));
 }
