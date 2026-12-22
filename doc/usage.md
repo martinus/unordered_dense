@@ -741,24 +741,24 @@ Time against `map`, below 1 is faster (Ryzen 9 7950X, average over clang 23 and 
 
 | entries per map | 1 | 2 | 4 | 8 | 16 | 32 | mixed, 5 on average |
 |---|---|---|---|---|---|---|---|
-| build | 0.14 | 0.15 | 0.23 | 0.53 | 0.73 | 0.97 | 0.44 |
-| find, present | 0.46 | 0.68 | 0.77 | 0.82 | 0.77 | 0.84 | 0.84 |
-| find, absent | 0.28 | 0.34 | 0.43 | 0.70 | 0.79 | 0.79 | 0.58 |
-| iterate | 0.81 | 0.74 | 0.63 | 0.87 | 0.73 | 0.73 | 1.25 |
-| move | 0.68 | 0.93 | 1.54 | 0.73 | 0.76 | 0.80 | 1.62 |
-| copy | 0.04 | 0.11 | 0.15 | 0.57 | 0.62 | 0.67 | 0.47 |
-| erase half by key | 0.46 | 0.45 | 0.46 | 0.77 | 0.85 | 0.95 | 0.70 |
-| destroy | 0.05 | 0.09 | 0.11 | 0.53 | 0.47 | 0.47 | 0.46 |
-| all | **0.24** | **0.32** | **0.40** | **0.68** | **0.72** | **0.79** | **0.68** |
+| build | 0.14 | 0.19 | 0.26 | 0.59 | 0.81 | 1.03 | 0.48 |
+| find, present | 0.45 | 0.63 | 0.74 | 0.80 | 0.79 | 0.84 | 0.83 |
+| find, absent | 0.27 | 0.33 | 0.43 | 0.71 | 0.83 | 0.83 | 0.57 |
+| iterate | 0.78 | 0.69 | 0.62 | 0.84 | 0.79 | 0.73 | 1.29 |
+| move | 0.68 | 0.93 | 1.54 | 0.73 | 0.76 | 0.79 | 1.63 |
+| copy | 0.04 | 0.11 | 0.15 | 0.57 | 0.63 | 0.67 | 0.47 |
+| erase half by key | 0.43 | 0.42 | 0.43 | 0.78 | 0.85 | 0.95 | 0.69 |
+| destroy | 0.05 | 0.09 | 0.11 | 0.49 | 0.48 | 0.48 | 0.46 |
+| all | **0.24** | **0.32** | **0.40** | **0.68** | **0.75** | **0.80** | **0.69** |
 
-"all" counts build and find twice. Integer keys gain more than strings: 0.18-0.65 against 0.33-0.96
-from 1 to 32 elements, and building a map of 32 strings takes 1.10 times as long.
+"all" counts build and find twice. Integer keys gain more than strings: 0.17-0.66 against 0.33-0.97
+from 1 to 32 elements, and building a map of 32 strings takes 1.14 times as long.
 
 And what building one `<uint64_t, uint64_t>` allocates, in number of allocations and bytes in total:
 
 | entries | 1 | 4 | 5-8 | 9-16 | 17-32 |
 |---|---|---|---|---|---|
-| `map` | 2, 368 | 4, 464 | 5, 592 | 6, 848 | 7, 1360 |
+| `map` | 2, 480 | 2, 480 | 2, 480 | 3, 736 | 4, 1248 |
 | `small_map` | **0** | **0** | 1, 160 | 2, 448 | 3, 992 |
 
 * **Elements are in the same order as in `map`**: insertion order, and an erase moves the last

@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -45,7 +46,46 @@ struct tag_of {
     using type = T;
 };
 
+// Has room for six elements, whatever they are.
+template <typename T>
+struct limited_allocator {
+    using value_type = T;
+
+    limited_allocator() = default;
+    template <typename U>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    limited_allocator(limited_allocator<U> const& /*other*/) {}
+
+    [[nodiscard]] auto max_size() const -> std::size_t {
+        return 6;
+    }
+    auto allocate(std::size_t n) -> T* {
+        return std::allocator<T>().allocate(n);
+    }
+    void deallocate(T* p, std::size_t n) {
+        std::allocator<T>().deallocate(p, n);
+    }
+    template <typename U>
+    auto operator==(limited_allocator<U> const& /*other*/) const -> bool {
+        return true;
+    }
+    template <typename U>
+    auto operator!=(limited_allocator<U> const& /*other*/) const -> bool {
+        return false;
+    }
+};
+
 } // namespace
+
+TEST_CASE("table_first_insert_stays_within_the_allocators_max_size") {
+    // it makes room for several values at once, and 128 bytes are 16 of these
+    auto map = map_of<limited_allocator<value_type>>();
+    for (int i = 0; i < 6; ++i) {
+        map[i] = i;
+    }
+    REQUIRE(map.size() == 6);
+    REQUIRE(map.at(5) == 5);
+}
 
 // A copy constructor has to ask the allocator whether it wants to come along. It used to hand the
 // source's allocator straight to the extended copy constructor, so a map copied out of an arena

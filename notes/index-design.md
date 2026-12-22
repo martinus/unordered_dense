@@ -189,6 +189,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [Hits in cache-resident tables (1000 to 16000 entries), 4.5.0 against main (#346): main takes 0.41-0.61 of 4.5.0's time on scrambled integer keys and 0.71-0.79 on strings, from a quiet loop and a busy one, and 1.02-1.43x of it on dense ids 0..n-1, which a multiplicative hash places without collisions -- 4.5.0's best case, and the keys Redpanda's and OSRM's callers have](#hits-in-cache-resident-tables-1000-to-16000-entries-450-against-main-346-main-takes-041-061-of-450s-time-on-scrambled-integer-keys-and-071-079-on-strings-from-a-quiet-loop-and-a-busy-one-and-102-143x-of-it-on-dense-ids-0n-1-which-a-multiplicative-hash-places-without-collisions----450s-best-case-and-the-keys-redpandas-and-osrms-callers-have) · 2026-09-28 · info
   - [A preferred lane checked before the group compare (#347): dense ids 0.85-0.91 in a quiet loop, scrambled integer hits 1.3-1.8x slower, strings 1.09-1.17x](#a-preferred-lane-checked-before-the-group-compare-347-dense-ids-085-091-in-a-quiet-loop-scrambled-integer-hits-13-18x-slower-strings-109-117x) · 2026-10-03 · rejected
   - [`small_map` and `small_set`, an opt-in map with N elements inside the object, then one block with a fingerprint per element and no index up to 32, then an ordinary map: many maps of 1 to 4 entries take 0.24-0.40 of `map`'s time and allocate nothing, 8 to 32 entries 0.68-0.79 with one to three allocations instead of five to seven; kept](#small_map-and-small_set-an-opt-in-map-with-n-elements-inside-the-object-then-one-block-with-a-fingerprint-per-element-and-no-index-up-to-32-then-an-ordinary-map-many-maps-of-1-to-4-entries-take-024-040-of-maps-time-and-allocate-nothing-8-to-32-entries-068-079-with-one-to-three-allocations-instead-of-five-to-seven-kept) · 2026-12-22 · kept
+  - [The first insert makes room for up to 128 bytes of values: maps of 2 to 8 integer entries need 2 allocations instead of 3 to 5 and build in 0.77-0.91 of the time, a one-entry map takes 112 bytes more, and the score does not move; kept](#the-first-insert-makes-room-for-up-to-128-bytes-of-values-maps-of-2-to-8-integer-entries-need-2-allocations-instead-of-3-to-5-and-build-in-077-091-of-the-time-a-one-entry-map-takes-112-bytes-more-and-the-score-does-not-move-kept) · 2026-12-22 · kept
 - [Other maps](#other-maps)
   - [`ie64` ties boost while executing 58% more instructions, and the counts say why](#ie64-ties-boost-while-executing-58-more-instructions-and-the-counts-say-why) · 2026-09-05 · info
   - [The same-hash convention was flattering boost on every string chart, and the control found it](#the-same-hash-convention-was-flattering-boost-on-every-string-chart-and-the-control-found-it) · 2026-09-06 · info
@@ -4705,6 +4706,7 @@ Tables that fit in L1 or L2: counting into a table of a few thousand keys, maps 
 - A preferred lane checked before the group compare (#347): dense ids 0.85-0.91 in a quiet loop, scrambled integer hits 1.3-1.8x slower; rejected, and #347's other two ideas were already answered ([A preferred lane checked before the group compare](#a-preferred-lane-checked-before-the-group-compare-347-dense-ids-085-091-in-a-quiet-loop-scrambled-integer-hits-13-18x-slower-strings-109-117x)).
 - Hits in cache-resident tables (#346): main takes 0.41-0.61 of 4.5.0's time on scrambled integer keys and 0.71-0.79 on strings, and 1.02-1.43x on dense ids. Dense ids are what #347 had to win back; `bench_small_hits_udm` stays out of the score. See [Hits in cache-resident tables (1000 to 16000 entries)](#hits-in-cache-resident-tables-1000-to-16000-entries-450-against-main-346-main-takes-041-061-of-450s-time-on-scrambled-integer-keys-and-071-079-on-strings-from-a-quiet-loop-and-a-busy-one-and-102-143x-of-it-on-dense-ids-0n-1-which-a-multiplicative-hash-places-without-collisions----450s-best-case-and-the-keys-redpandas-and-osrms-callers-have).
 - `small_map` (`include/ankerl/small_map.h`, opt-in): 1 to 4 entries inside the object, up to 32 in a block without an index. All operations 0.50 of `map`'s time for 1 to 32 entries, no allocation up to 4; moves of string maps are slower. See [`small_map` and `small_set`, an opt-in map ...](#small_map-and-small_set-an-opt-in-map-with-n-elements-inside-the-object-then-one-block-with-a-fingerprint-per-element-and-no-index-up-to-32-then-an-ordinary-map-many-maps-of-1-to-4-entries-take-024-040-of-maps-time-and-allocate-nothing-8-to-32-entries-068-079-with-one-to-three-allocations-instead-of-five-to-seven-kept).
+- The first insert reserves up to 128 bytes of values: 2 allocations for 1 to 8 integer entries instead of 2 to 5, one entry costs 112 bytes more. See [The first insert makes room for ...](#the-first-insert-makes-room-for-up-to-128-bytes-of-values-maps-of-2-to-8-integer-entries-need-2-allocations-instead-of-3-to-5-and-build-in-077-091-of-the-time-a-one-entry-map-takes-112-bytes-more-and-the-score-does-not-move-kept).
 
 ### #331, counting into a small table under clang 11-12% behind 4.1.2: about one cycle per row of latency in the 16-slot group's compare, on a table whose first slot almost always hits; #329's sentinel takes 0.1-0.3 cycles of it under clang and all of it under gcc, and nothing tried closes the rest
 
@@ -4920,6 +4922,47 @@ What was tried and not kept, each as time against the version it was tried on:
 - Iterating maps of mixed sizes is 1.25: `begin()` and `end()` test which state the map is in, and with mixed sizes that branch is not predictable (inferred, not counted).
 - From 32 entries a build is level (0.97). Element 33 builds the index from scratch, and sizes above 32 were not measured.
 - N was measured at 4 only. The fingerprint compare is a loop without SSE2, so ARM is correct and not measured.
+
+### The first insert makes room for up to 128 bytes of values: maps of 2 to 8 integer entries need 2 allocations instead of 3 to 5 and build in 0.77-0.91 of the time, a one-entry map takes 112 bytes more, and the score does not move; kept
+
+*2026-12-22 · #304 · kept · Ryzen 9 7950X, clang 23 and gcc 16; `scripts/ab/small_map.sh` with `map` from both headers, 8 rounds, medians, other work on the machine during three of the rounds; `solo.sh` and `perwl.sh` for the score*
+
+A `std::vector` left to itself allocates for 1, 2, 4 and 8 elements in turn. `allocate_first()` now reserves the largest power of two of values that fits in 128 bytes, at least one, when it allocates the first index. That is one place, on a path taken once per map, so no lookup or insert has another test. Only for the default `std::vector` container: another one may have a fixed capacity or segments.
+
+Allocations and bytes for building one map (string keys without the strings' own):
+
+| entries | 1 | 2 | 3-4 | 5-8 | 9-16 | 17-32 |
+|---|---|---|---|---|---|---|
+| `<u64, u64>` before | 2, 368 | 3, 400 | 4, 464 | 5, 592 | 6, 848 | 7, 1360 |
+| after | 2, 480 | 2, 480 | 2, 480 | 2, 480 | 3, 736 | 4, 1248 |
+| `<string, u64>` before | 2, 392 | 3, 472 | 4, 632 | 5, 952 | 6, 1592 | 7, 2872 |
+| after | 2, 432 | 2, 432 | 3, 592 | 4, 912 | 5, 1552 | 6, 2832 |
+
+After / before, below 1 is faster, geomean over both compilers, both key types, 1000 and 20000 maps. Control 1.003.
+
+| entries per map | 1 | 2 | 4 | 8 | 16 | 32 | mix |
+|---|---|---|---|---|---|---|---|
+| build | 0.98 | 0.77 | 0.90 | 0.91 | 0.90 | 0.94 | 0.90 |
+| find, present | 1.03 | 1.08 | 1.03 | 1.03 | 0.98 | 0.99 | 1.01 |
+| find, absent | 1.03 | 1.02 | 1.00 | 0.99 | 0.95 | 0.96 | 1.01 |
+| iterate | 1.04 | 1.07 | 1.02 | 1.03 | 0.93 | 1.00 | 0.97 |
+| move | 1.00 | 1.00 | 1.00 | 0.99 | 0.99 | 1.02 | 1.00 |
+| copy | 1.01 | 1.00 | 1.04 | 1.00 | 0.98 | 1.01 | 0.99 |
+| erase half by key | 1.08 | 1.06 | 1.06 | 1.00 | 1.00 | 1.00 | 1.00 |
+| destroy | 1.02 | 1.01 | 1.01 | 1.06 | 0.99 | 0.99 | 1.00 |
+| all | **1.02** | **0.98** | **1.00** | **0.99** | **0.96** | **0.98** | **0.98** |
+
+All cells: 0.988. Only the build runs changed code; the other rows are the same code on values that lie elsewhere in the heap. The one consistent loss is there: erasing from maps of 1 to 4 entries read 1.05-1.10 in this run and in the quiet rounds of the one before (why was not looked into).
+
+The score: instructions 1.0000 under clang and 1.0006 under gcc, time 1.0008 and 0.9997 (four rounds).
+
+`small_map` against the changed `map`, from the same run: 0.24 / 0.32 / 0.40 / 0.68 / 0.75 / 0.80 for 1 / 2 / 4 / 8 / 16 / 32 entries, 0.69 mixed. The table in `doc/usage.md` is that comparison; the one in the `small_map` entry is against `map` before this change.
+
+The reserve is limited to the container's `max_size()`: an allocator with a limit of 6 elements threw at the first insert otherwise (found in review).
+
+What did not work first: as many values as fit into 128 bytes, without rounding to a power of two, is 3 of the 40 byte string pairs. Every later capacity is then 3 x 2^n, and the score's string build ran 1.03x the instructions. The function is `noinline` for the same reason: it keeps the insert as small as it was.
+
+**What this says and does not say.** A map with a single small entry pays for the others: 480 bytes instead of 368 with integers. A caller with many such maps is better off with `small_map`, which allocates nothing there. A map that calls `reserve()` first is unchanged.
 
 ## Other maps
 

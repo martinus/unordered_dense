@@ -2129,6 +2129,9 @@ private:
     static constexpr std::size_t merge_min_index_bytes = std::size_t{1} << 20U;
 
     static constexpr std::uint8_t initial_shifts = 64 - 2; // 2^(64-m_shifts) groups
+
+    // What the first insert allocates for values, at least one of them.
+    static constexpr std::size_t first_values_bytes = 128;
     // A table without an array of its own reads the sentinel with hash >> m_shifts, and every path
     // that leaves a table without one sets m_shifts back to initial_shifts; so the sentinel has to
     // hold that many groups (#329).
@@ -3056,8 +3059,22 @@ private:
     void allocate_buckets_if_none() {
         if (ANKERL_UNORDERED_DENSE_UNLIKELY(m_buckets.empty()))
             ANKERL_UNORDERED_DENSE_UNLIKELY_ATTR {
-                allocate_buckets_from_shift(m_shifts);
+                allocate_first();
             }
+    }
+
+    // Makes room for a few values as well: a vector left to itself allocates for 1, 2, 4 and 8 in
+    // turn. A power of two, so that a vector that doubles still grows through the same capacities.
+    // Only for the default container: another one may have a fixed capacity, or segments.
+    ANKERL_UNORDERED_DENSE_NOINLINE void allocate_first() {
+        allocate_buckets_from_shift(m_shifts);
+        if constexpr (std::is_same_v<value_container_type, std::vector<value_type, allocator_type>>) {
+            auto capacity = std::size_t{1};
+            while (capacity * 2 * sizeof(value_type) <= first_values_bytes) {
+                capacity *= 2;
+            }
+            m_values.reserve((std::min)(capacity, m_values.max_size())); // the allocator may have a limit
+        }
     }
 
     void clear_buckets() {
