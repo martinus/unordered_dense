@@ -710,6 +710,11 @@ private:
             reallocate(new_capacity);
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
         } catch (...) {
+            // std::vector does not touch a moved argument when it runs out of memory, and merge()
+            // relies on it. A T that cannot be assigned without a throw is lost.
+            if constexpr (std::is_same_v<void(Args && ...), void(T&&)> && std::is_nothrow_move_assignable_v<T>) {
+                ((args = std::move(*tmp)), ...);
+            }
             tmp->~T();
             throw;
         }

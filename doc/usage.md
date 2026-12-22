@@ -941,7 +941,8 @@ not compile.
 Owning, everything the library's own index container has, with its meaning: `get_allocator()`,
 `set_allocator(a)` (give the blocks back and take `a`), `clear()` (give the blocks back),
 `resize(n)` (n value-initialized blocks, replacing what is there), `assign(other)` (a copy),
-`take(other)` (other's blocks, leaving it empty), `swap(other)`, `data()` in both constness and
+`take(other)` (other's blocks, leaving it empty, and its allocator if
+`propagate_on_container_move_assignment` says so), `swap(other)`, `data()` in both constness and
 `clear_metadata()` (zero every block's fingerprints and counters). The constructor that loads an
 index into an owning table copies it with `resize()` and checks the copy, where the library's own
 container does both in one loop.

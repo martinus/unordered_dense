@@ -2943,12 +2943,15 @@ private:
         m_group_mask = std::exchange(other.m_group_mask, 0);
         m_shifts = std::exchange(other.m_shifts, initial_shifts);
         m_max_load_factor = std::exchange(other.m_max_load_factor, default_max_load_factor);
-        m_hash = std::exchange(other.m_hash, {});
-        m_equal = std::exchange(other.m_equal, {});
-        // The exchanges above leave "other" exactly as a default constructed table looks, so it
-        // is already usable and does not need buckets handed back to it. It used to get a
-        // freshly allocated set here, which is an allocation -- and a way to throw -- inside an
-        // operation that is otherwise noexcept and needs neither.
+        // Moved and not exchanged for a default constructed one, as in the move constructor: other
+        // keeps a function pointer, which it would call as null after an exchange, and neither type
+        // needs a default constructor.
+        m_hash = std::move(other.m_hash);
+        m_equal = std::move(other.m_equal);
+        // The exchanges above leave "other" without elements and without buckets, as a default
+        // constructed table is, so it is already usable and does not need buckets handed back to it.
+        // It used to get a freshly allocated set here, which is an allocation -- and a way to throw --
+        // inside an operation that is otherwise noexcept and needs neither.
     }
 
     // Move assignment between allocators that differ and stay where they are: nothing can be taken
@@ -3015,6 +3018,22 @@ private:
         m_shifts = initial_shifts;
     }
 
+    // Runs f, which fills the table; if f throws, the table is empty and usable. For what replaces the
+    // whole content and would otherwise stop with values that the index does not name.
+    template <typename F>
+    void fill_or_reset(F f) {
+        if constexpr (ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()) {
+            try {
+                f();
+            } catch (...) {
+                reset_to_empty();
+                throw;
+            }
+        } else {
+            f();
+        }
+    }
+
     /**
      * True when no element can be added any more without increasing the size
      */
@@ -3034,6 +3053,12 @@ private:
     // allocate, which left a gap for a failed allocation to stop in.
     void allocate_buckets_from_shift(std::uint8_t shifts) {
         static_assert(!is_view_v, "map_view and set_view are read only");
+        allocate_buckets_from_shift(shifts, m_buckets.get_allocator());
+    }
+
+    // alloc is another one than the table's only in replace(), and only if it propagates: take() then
+    // brings it along.
+    void allocate_buckets_from_shift(std::uint8_t shifts, typename bucket_container_type::allocator_type const& alloc) {
         auto const num_groups = calc_num_groups(shifts);
         {
             // Built beside the old array rather than over it, so that a failure here leaves the
@@ -3041,7 +3066,7 @@ private:
             // this the only allocation alive -- and made a failure leave them holding values with
             // no buckets to find them by, which is not a state anything can recover from without
             // allocating again.
-            auto fresh = bucket_container_type(m_buckets.get_allocator());
+            auto fresh = bucket_container_type(alloc);
             fresh.resize(num_groups);
             m_buckets.take(fresh);
         }
@@ -3342,6 +3367,15 @@ private:
         } else {
             allocate_buckets_from_shift(static_cast<std::uint8_t>(m_shifts - 1));
         }
+        fill_buckets_from_values();
+    }
+
+    // As increase_size(), for merge(), which has not appended the new element yet.
+    ANKERL_UNORDERED_DENSE_NOINLINE void grow_index() {
+        if (m_max_bucket_capacity == max_bucket_count()) {
+            on_error_bucket_overflow();
+        }
+        allocate_buckets_from_shift(static_cast<std::uint8_t>(m_shifts - 1));
         fill_buckets_from_values();
     }
 
@@ -3733,10 +3767,10 @@ private:
         auto write = first; // where the next survivor goes; also what the repair calls `keep`
         auto look = first;  // the element being hashed ahead
         // `read` is the first element the source still owns, which is the one thing the repair below
-        // needs to know and the one thing an exception cannot tell it: a throw out of the probe leaves
-        // this element untouched and the source keeps it, a throw out of the placement leaves a husk
-        // it must drop. Advancing it *before* the placement rather than after the iteration is what
-        // says which, and it costs the loop nothing because it is the loop's own cursor.
+        // needs to know and the one thing an exception cannot tell it: a throw out of the probe or
+        // for lack of memory leaves this element untouched and the source keeps it, a throw out of the
+        // element's own move leaves a husk it must drop. Where `read` is advanced is what says which,
+        // and it costs the loop nothing because it is the loop's own cursor.
 
         // Hashed ahead of where it is placing, the same ring the range insert uses and for the same
         // reason -- the source's elements are all in hand, so the hash of a later one can be computed
@@ -3801,7 +3835,7 @@ private:
                 // taken apart once for both halves, exactly as do_insert_hashed does it
                 auto const word = fingerprint_word(mh);
                 auto const counter = word & 7U;
-                auto const home_idx = group_idx_from_hash(mh);
+                auto home_idx = group_idx_from_hash(mh);
                 auto const r = probe_at_home(get_key(value), word, counter, groups[home_idx], home_idx);
                 if (r.found) {
                     // Stays behind. merge() is a writing operation, so a hit here pays for its own
@@ -3814,8 +3848,23 @@ private:
                     ++read;
                     continue;
                 }
-                ++read; // this one is leaving, however the placement below ends
-                place_element_at(word, counter, home_idx, std::move(value));
+                // Room in the index first, so that running out of memory for it leaves this element
+                // with the source. place_element_at() grows after it has taken the value.
+                if (ANKERL_UNORDERED_DENSE_UNLIKELY(size() >= m_max_bucket_capacity))
+                    ANKERL_UNORDERED_DENSE_UNLIKELY_ATTR {
+                        grow_index();
+                        home_idx = group_idx_from_hash(mh);
+                    }
+                // Every value container allocates before it takes the value, or gives it back. So a
+                // throw that is not from the value's own move leaves the element where it is.
+                if constexpr (!std::is_nothrow_move_constructible_v<value_type>) {
+                    ++read;
+                }
+                append_value(std::move(value));
+                if constexpr (std::is_nothrow_move_constructible_v<value_type>) {
+                    ++read;
+                }
+                place_group(word, counter, home_idx, static_cast<value_idx_type>(m_values.size() - 1));
             }
         };
 
@@ -4301,16 +4350,9 @@ public:
             // happened the table holds values with no buckets to find them by; a throw in there
             // used to leave it that way, so size() counted elements that find() could not reach and
             // the next lookup probed a bucket array that was not there. See reset_to_empty().
-            if constexpr (ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()) {
-                try {
-                    copy_everything_from(other);
-                } catch (...) {
-                    reset_to_empty();
-                    throw;
-                }
-            } else {
+            fill_or_reset([&] {
                 copy_everything_from(other);
-            }
+            });
         }
         return *this;
     }
@@ -4491,6 +4533,7 @@ public:
 
     // nonstandard API:
     // Discards the internally held container and replaces it with the one passed. Erases non-unique elements.
+    // If something throws, the table is empty or as it was.
     auto replace(value_container_type&& container) {
         if (ANKERL_UNORDERED_DENSE_UNLIKELY(container.size() > max_size()))
             ANKERL_UNORDERED_DENSE_UNLIKELY_ATTR {
@@ -4498,12 +4541,24 @@ public:
             }
         auto shifts = calc_shifts_for_size(container.size());
         if (0 == bucket_count() || shifts < m_shifts || container.get_allocator() != m_values.get_allocator()) {
-            allocate_buckets_from_shift(shifts);
+            if constexpr (std::allocator_traits<allocator_type>::propagate_on_container_move_assignment::value) {
+                // m_values takes the container's allocator with its memory, and the index has to
+                // follow it: the old one may not outlive this call.
+                allocate_buckets_from_shift(shifts, typename bucket_container_type::allocator_type(container.get_allocator()));
+            } else {
+                allocate_buckets_from_shift(shifts);
+            }
         }
         clear_buckets();
+        fill_or_reset([&] {
+            m_values = std::move(container); // allocates if the allocators differ and stay where they are
+            index_unique_values();
+        });
+    }
 
-        m_values = std::move(container);
-
+private:
+    // The second half of replace(): points the empty index at m_values and drops the duplicates.
+    void index_unique_values() {
         // can't use fill_buckets_from_values() because container elements might not be unique
         //
         // Counted in std::size_t rather than in value_idx_type. max_size() is exactly the number
@@ -4581,6 +4636,7 @@ public:
         }
     }
 
+public:
     template <class M, typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>
     auto insert_or_assign(Key const& key, M&& mapped) -> std::pair<iterator, bool> {
         return do_insert_or_assign(key, std::forward<M>(mapped));
@@ -4875,14 +4931,17 @@ public:
         // beside it is found by ADL just the same. It is so that a value container supplied from
         // some other namespace cannot quietly fall back to the three-move std::swap: every
         // container is required to have the member, none is required to have the free function.
+        // The hash and the comparison first: only they may throw, and the index must not have changed
+        // sides without the numbers that describe it. The hash last of the two, because the index is
+        // built with it.
+        using std::swap;
+        swap(m_equal, other.m_equal);
+        swap(m_hash, other.m_hash);
         m_values.swap(other.m_values);
         m_buckets.swap(other.m_buckets);
-        using std::swap;
         swap(m_max_bucket_capacity, other.m_max_bucket_capacity);
         swap(m_group_mask, other.m_group_mask);
         swap(m_max_load_factor, other.m_max_load_factor);
-        swap(m_hash, other.m_hash);
-        swap(m_equal, other.m_equal);
         swap(m_shifts, other.m_shifts);
     }
 
@@ -5360,6 +5419,8 @@ public:
     void rehash(std::size_t count) {
         static_assert(!is_view_v, "map_view and set_view are read only");
         count = (std::min)(count, max_size());
+        // Before the index is touched, because it may allocate and throw, with realloc_vector for one.
+        m_values.shrink_to_fit();
         auto const shifts = calc_shifts_for_size((std::max)(count, size()));
         if (shifts != m_shifts) {
             allocate_buckets_from_shift(shifts);
@@ -5375,7 +5436,6 @@ public:
             // standard asks for -- rehash(n) sets the bucket count and *then* rehashes.
             clear_buckets();
         }
-        m_values.shrink_to_fit();
         fill_buckets_from_values();
     }
 

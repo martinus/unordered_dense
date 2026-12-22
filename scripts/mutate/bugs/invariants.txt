@@ -269,11 +269,13 @@
 # rehash resizes the bucket array and leaves it empty
 # Same shape as the growth bug above, reached through the public API instead.
 <<<
-        m_values.shrink_to_fit();
+            clear_buckets();
+        }
         fill_buckets_from_values();
     }
 ===
-        m_values.shrink_to_fit();
+            clear_buckets();
+        }
     }
 >>>
 

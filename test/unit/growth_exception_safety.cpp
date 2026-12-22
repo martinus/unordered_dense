@@ -4,9 +4,12 @@
 #include <app/doctest.h>
 
 #include <cstddef>
+#include <deque>
 #include <functional>
 #include <new>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 // Issue #182. reserve, rehash, replace and growing on insert all need a bigger bucket array, and
 // all of them used to give the old one back before asking for the new one. When the ask failed the
@@ -19,6 +22,12 @@
 namespace {
 
 using pair_t = std::pair<int, int>;
+
+// Carries a map type into a generic lambda.
+template <typename T>
+struct type_tag {
+    using type = T;
+};
 
 template <typename Map>
 auto filled(int count) -> Map {
@@ -71,7 +80,8 @@ void require_survives_every_allocation_failure(int start_size, int searched_up_t
         try {
             auto const bomb = test::bomb_after(budget);
             op(map);
-            completed = true;
+            // still armed: a failure that op swallowed, as shrink_to_fit() may, is not the end
+            completed = test::g_allocations_until_throw >= 0;
         } catch (std::bad_alloc const&) {
             ++failures;
         }
@@ -93,6 +103,42 @@ using map_of = ankerl::unordered_dense::map<int, int, ankerl::unordered_dense::h
 template <typename Alloc>
 using segmented_map_of =
     ankerl::unordered_dense::segmented_map<int, int, ankerl::unordered_dense::hash<int>, std::equal_to<int>, Alloc>;
+
+// Counts down like bombing_allocator, and instances with another id do not compare equal.
+template <typename T>
+struct bombing_id_allocator : test::bombing_allocator<T> {
+    using value_type = T;
+    using is_always_equal = std::false_type;
+
+    int m_id = 0;
+
+    explicit bombing_id_allocator(int id)
+        : m_id(id) {}
+    template <typename U>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    bombing_id_allocator(bombing_id_allocator<U> const& other) noexcept
+        : m_id(other.m_id) {}
+
+    friend auto operator==(bombing_id_allocator const& a, bombing_id_allocator const& b) noexcept -> bool {
+        return a.m_id == b.m_id;
+    }
+    friend auto operator!=(bombing_id_allocator const& a, bombing_id_allocator const& b) noexcept -> bool {
+        return !(a == b);
+    }
+};
+
+// A value container that cannot shrink: realloc_vector and boost's vector let that failure out. A flag
+// and not always, because MSVC warns about what comes after a call that never returns.
+struct no_shrink_vector : std::vector<pair_t> {
+    using std::vector<pair_t>::vector;
+    static inline bool s_can_shrink = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+    void shrink_to_fit() {
+        if (!s_can_shrink) {
+            throw std::bad_alloc{};
+        }
+    }
+};
 
 using bombing_map = map_of<test::bombing_allocator<pair_t>>;
 using bombing_segmented_map = segmented_map_of<test::bombing_allocator<pair_t>>;
@@ -127,6 +173,78 @@ TEST_CASE("replace_that_cannot_allocate_leaves_the_table_alone") {
     });
 }
 
+// Another allocator that does not propagate: the values move one at a time into memory that
+// replace() has to allocate, after it has emptied the index.
+TEST_CASE("replace_from_another_allocator_that_cannot_allocate_leaves_a_usable_table") {
+    using alloc = bombing_id_allocator<pair_t>;
+    using map_under_test = map_of<alloc>;
+    auto failures = 0;
+    auto completed = false;
+    for (int budget = 0; budget < 100 && !completed; ++budget) {
+        auto map = map_under_test(alloc(1));
+        for (int i = 0; i < 10; ++i) {
+            map[i] = i;
+        }
+        auto container = map_under_test::value_container_type(alloc(2));
+        for (int i = 0; i < 100; ++i) {
+            container.emplace_back(i, i);
+        }
+        try {
+            auto const bomb = test::bomb_after(budget);
+            map.replace(std::move(container));
+            completed = true;
+            REQUIRE(map.size() == 100);
+        } catch (std::bad_alloc const&) {
+            ++failures;
+        }
+        require_consistent(map, 200);
+        map[150] = 150;
+        require_consistent(map, 200);
+    }
+    REQUIRE(failures > 0);
+    REQUIRE(completed);
+}
+
+// merge() took an element out of the source before it knew that there was room for it.
+TEST_CASE("merge_that_cannot_allocate_loses_nothing") {
+    auto check = [](auto tag) {
+        using map_under_test = typename decltype(tag)::type;
+        auto failures = 0;
+        auto completed = false;
+        for (int budget = 0; budget < 1000 && !completed; ++budget) {
+            auto target = filled<map_under_test>(16);
+            auto source = map_under_test();
+            for (int i = 8; i < 3000; ++i) { // the first eight are in both
+                source[i] = i;
+            }
+            try {
+                auto const bomb = test::bomb_after(budget);
+                target.merge(source);
+                completed = true;
+            } catch (std::bad_alloc const&) {
+                ++failures;
+            }
+            REQUIRE(target.size() + source.size() == 3008);
+            require_consistent(target, 3000);
+            require_consistent(source, 3000);
+            for (int i = 0; i < 3000; ++i) {
+                REQUIRE((target.contains(i) || source.contains(i)));
+            }
+        }
+        REQUIRE(failures > 0);
+        REQUIRE(completed);
+    };
+    SUBCASE("map") {
+        check(type_tag<bombing_map>{});
+    }
+    SUBCASE("segmented map") {
+        check(type_tag<bombing_segmented_map>{});
+    }
+    SUBCASE("deque map") {
+        check(type_tag<map_of<std::deque<pair_t, test::bombing_allocator<pair_t>>>>{});
+    }
+}
+
 // The one reachable without asking for anything: an ordinary insert loop, growing.
 TEST_CASE("growing_on_insert_that_cannot_allocate_leaves_the_table_alone") {
     require_survives_every_allocation_failure<bombing_map>(100, 4000, [](bombing_map& map) {
@@ -149,6 +267,23 @@ TEST_CASE("the_segmented_map_survives_the_same_failures") {
 }
 
 #endif
+
+// rehash() emptied the index and then shrank the values.
+TEST_CASE("rehash_with_values_that_cannot_shrink_leaves_the_table_alone") {
+    auto map = filled<map_of<no_shrink_vector>>(100);
+    REQUIRE_THROWS_AS(map.rehash(0), std::bad_alloc);
+    REQUIRE(map.size() == 100);
+    require_consistent(map, 200);
+    REQUIRE_THROWS_AS(map.rehash(100000), std::bad_alloc);
+    REQUIRE(map.size() == 100);
+    require_consistent(map, 200);
+
+    no_shrink_vector::s_can_shrink = true;
+    map.rehash(100000);
+    no_shrink_vector::s_can_shrink = false;
+    REQUIRE(map.bucket_count() >= 100000);
+    require_consistent(map, 200);
+}
 
 // Shrinking is the other direction, and it is not in the harness above because it cannot fail:
 // it hands storage back rather than asking for it, so there is no allocation to bomb. It needs its
