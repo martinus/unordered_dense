@@ -192,25 +192,23 @@
 # and comes back just as full.
 <<<
             try {
-                allocate_buckets_from_shift(static_cast<std::uint8_t>(m_shifts - 1));
+                rebuild_index(static_cast<std::uint8_t>(m_shifts - 1));
             } catch (...) {
 ===
             try {
-                allocate_buckets_from_shift(static_cast<std::uint8_t>(m_shifts));
+                rebuild_index(static_cast<std::uint8_t>(m_shifts));
             } catch (...) {
 >>>
 
 # growth allocates the bigger array but never refills it from the values
 # Every bucket is then zero, so the table reports the right size and finds nothing at all.
 <<<
-        fill_buckets_from_values();
-    }
-
-    // Closes the hole that the erased value left in m_values
+        if constexpr (hash_is_nothrow()) {
+            allocate_buckets_from_shift(shifts);
+            fill_buckets_from_values();
 ===
-    }
-
-    // Closes the hole that the erased value left in m_values
+        if constexpr (hash_is_nothrow()) {
+            allocate_buckets_from_shift(shifts);
 >>>
 
 
@@ -253,15 +251,13 @@
 <<<
         auto shifts = calc_shifts_for_size((std::max)(capa, size()));
         if (0 == bucket_count() || shifts < m_shifts) {
-            allocate_buckets_from_shift(shifts);
-            fill_buckets_from_values();
+            rebuild_index(shifts);
         }
     }
 ===
         auto shifts = calc_shifts_for_size((std::max)(capa, size()));
         if (0 == bucket_count()) {
-            allocate_buckets_from_shift(shifts);
-            fill_buckets_from_values();
+            rebuild_index(shifts);
         }
     }
 >>>
@@ -270,8 +266,8 @@
 # Same shape as the growth bug above, reached through the public API instead.
 <<<
             clear_buckets();
+            fill_buckets_from_values();
         }
-        fill_buckets_from_values();
     }
 ===
             clear_buckets();
@@ -330,15 +326,17 @@
 # which does not terminate.
 <<<
             auto const values_idx_back = static_cast<value_idx_type>(m_values.size() - 1);
-            auto const mh = mixed_hash(get_key(val));
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
+            if constexpr (hash_is_nothrow()) {
+                repoint_value(mixed_hash(get_key(val)), values_idx_back, value_idx_to_remove);
+            } else {
+                repoint_value(mh_back, values_idx_back, value_idx_to_remove);
+            }
         }
         m_values.pop_back();
 ===
             m_values.pop_back();
             auto const values_idx_back = static_cast<value_idx_type>(m_values.size() - 1);
-            auto const mh = mixed_hash(get_key(val));
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
+            repoint_value(mixed_hash(get_key(val)), values_idx_back, value_idx_to_remove);
             return;
         }
         m_values.pop_back();

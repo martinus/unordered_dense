@@ -59,9 +59,9 @@
 # m_values closed its hole, but one slot still names the index the erased value used
 # to live at, which now holds a different element entirely.
 <<<
-            repoint_value(mh, values_idx_back, value_idx_to_remove);
+            repoint_value(mixed_hash(get_key(val)), values_idx_back, value_idx_to_remove);
 ===
-            repoint_value(mh, values_idx_back, values_idx_back);
+            repoint_value(mixed_hash(get_key(val)), values_idx_back, values_idx_back);
 >>>
 
 # the search for the moved element's slot looks for an index one past the end
