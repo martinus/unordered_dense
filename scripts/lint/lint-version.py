@@ -20,6 +20,7 @@ CHECKS = [
     (ROOT / "include" / "ankerl" / "huge_page_allocator.h", r"Version (\d+)\.(\d+)\.(\d+)", 1),
     (ROOT / "include" / "ankerl" / "mapped_view.h", r"Version (\d+)\.(\d+)\.(\d+)", 1),
     (ROOT / "include" / "ankerl" / "realloc_vector.h", r"Version (\d+)\.(\d+)\.(\d+)", 1),
+    (ROOT / "include" / "ankerl" / "small_map.h", r"Version (\d+)\.(\d+)\.(\d+)", 1),
     (ROOT / "meson.build", r"version:\s*'?(\d+)\.(\d+)\.(\d+)'?", 1),
     (ROOT / "test" / "unit" / "namespace.cpp", r"unordered_dense::v(\d+)_(\d+)_(\d+)", 1),
 ]

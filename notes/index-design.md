@@ -188,6 +188,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [Small maps, two variants from #304 prototyped and measured against `main` over 20000 maps of 1 to 32 entries: no index below eight entries makes a map of up to four entries 1.06-2.3x faster to build, 1.2-2.2x faster to destroy and its lookups 1.5-3.7x faster, but puts back the empty-table test #329 took out of every lookup; a two-group minimum index helps a one- or two-entry integer map 2-28% and builds 32 entries 1.17-1.61x slower; neither was kept](#small-maps-two-variants-from-304-prototyped-and-measured-against-main-over-20000-maps-of-1-to-32-entries-no-index-below-eight-entries-makes-a-map-of-up-to-four-entries-106-23x-faster-to-build-12-22x-faster-to-destroy-and-its-lookups-15-37x-faster-but-puts-back-the-empty-table-test-329-took-out-of-every-lookup-a-two-group-minimum-index-helps-a-one--or-two-entry-integer-map-2-28-and-builds-32-entries-117-161x-slower-neither-was-kept) · 2026-09-28 · rejected
   - [Hits in cache-resident tables (1000 to 16000 entries), 4.5.0 against main (#346): main takes 0.41-0.61 of 4.5.0's time on scrambled integer keys and 0.71-0.79 on strings, from a quiet loop and a busy one, and 1.02-1.43x of it on dense ids 0..n-1, which a multiplicative hash places without collisions -- 4.5.0's best case, and the keys Redpanda's and OSRM's callers have](#hits-in-cache-resident-tables-1000-to-16000-entries-450-against-main-346-main-takes-041-061-of-450s-time-on-scrambled-integer-keys-and-071-079-on-strings-from-a-quiet-loop-and-a-busy-one-and-102-143x-of-it-on-dense-ids-0n-1-which-a-multiplicative-hash-places-without-collisions----450s-best-case-and-the-keys-redpandas-and-osrms-callers-have) · 2026-09-28 · info
   - [A preferred lane checked before the group compare (#347): dense ids 0.85-0.91 in a quiet loop, scrambled integer hits 1.3-1.8x slower, strings 1.09-1.17x](#a-preferred-lane-checked-before-the-group-compare-347-dense-ids-085-091-in-a-quiet-loop-scrambled-integer-hits-13-18x-slower-strings-109-117x) · 2026-10-03 · rejected
+  - [`small_map` and `small_set`, an opt-in map with N elements inside the object, then one block with a fingerprint per element and no index up to 32, then an ordinary map: many maps of 1 to 4 entries take 0.24-0.40 of `map`'s time and allocate nothing, 8 to 32 entries 0.68-0.79 with one to three allocations instead of five to seven; kept](#small_map-and-small_set-an-opt-in-map-with-n-elements-inside-the-object-then-one-block-with-a-fingerprint-per-element-and-no-index-up-to-32-then-an-ordinary-map-many-maps-of-1-to-4-entries-take-024-040-of-maps-time-and-allocate-nothing-8-to-32-entries-068-079-with-one-to-three-allocations-instead-of-five-to-seven-kept) · 2026-12-22 · kept
 - [Other maps](#other-maps)
   - [`ie64` ties boost while executing 58% more instructions, and the counts say why](#ie64-ties-boost-while-executing-58-more-instructions-and-the-counts-say-why) · 2026-09-05 · info
   - [The same-hash convention was flattering boost on every string chart, and the control found it](#the-same-hash-convention-was-flattering-boost-on-every-string-chart-and-the-control-found-it) · 2026-09-06 · info
@@ -4697,12 +4698,13 @@ What it does not say. Strings were timed on libc++ only and in a container (the 
 
 Tables that fit in L1 or L2: counting into a table of a few thousand keys, maps of 1 to 32 entries, and hits in tables of 1000 to 16000 entries. Against 4.x, `unordered_dense`'s group probe loses only where 4.x's robin hood probe never walks: dense ids 0..n-1 and a table whose first slot almost always hits. A small-map mode without an index would make tiny maps 1.5-3.7x faster to look up but costs every other map the empty-table test #329 removed.
 
-**Where it stands** (as of 2026-09-28)
+**Where it stands** (as of 2026-12-22)
 
 - Counting into a small table (#331): clang is 9-10% behind 4.1.2 with #329 in (11-12% before it), about one cycle per row of group-compare latency; #329 closes it under gcc and not under clang; nothing tried closes the rest. Open. See [#331, counting into a small table under clang ...](#331-counting-into-a-small-table-under-clang-11-12-behind-412-about-one-cycle-per-row-of-latency-in-the-16-slot-groups-compare-on-a-table-whose-first-slot-almost-always-hits-329s-sentinel-takes-01-03-cycles-of-it-under-clang-and-all-of-it-under-gcc-and-nothing-tried-closes-the-rest).
-- Small maps (#304): neither a two-group minimum index nor no-index-below-eight was kept for the default map. An opt-in small mode is worth building only for a caller with a measured need. See [Small maps, two variants from #304 prototyped and ...](#small-maps-two-variants-from-304-prototyped-and-measured-against-main-over-20000-maps-of-1-to-32-entries-no-index-below-eight-entries-makes-a-map-of-up-to-four-entries-106-23x-faster-to-build-12-22x-faster-to-destroy-and-its-lookups-15-37x-faster-but-puts-back-the-empty-table-test-329-took-out-of-every-lookup-a-two-group-minimum-index-helps-a-one--or-two-entry-integer-map-2-28-and-builds-32-entries-117-161x-slower-neither-was-kept).
+- Small maps (#304): neither a two-group minimum index nor no-index-below-eight was kept for the default map. The opt-in form is `small_map`. See [Small maps, two variants from #304 prototyped and ...](#small-maps-two-variants-from-304-prototyped-and-measured-against-main-over-20000-maps-of-1-to-32-entries-no-index-below-eight-entries-makes-a-map-of-up-to-four-entries-106-23x-faster-to-build-12-22x-faster-to-destroy-and-its-lookups-15-37x-faster-but-puts-back-the-empty-table-test-329-took-out-of-every-lookup-a-two-group-minimum-index-helps-a-one--or-two-entry-integer-map-2-28-and-builds-32-entries-117-161x-slower-neither-was-kept).
 - A preferred lane checked before the group compare (#347): dense ids 0.85-0.91 in a quiet loop, scrambled integer hits 1.3-1.8x slower; rejected, and #347's other two ideas were already answered ([A preferred lane checked before the group compare](#a-preferred-lane-checked-before-the-group-compare-347-dense-ids-085-091-in-a-quiet-loop-scrambled-integer-hits-13-18x-slower-strings-109-117x)).
 - Hits in cache-resident tables (#346): main takes 0.41-0.61 of 4.5.0's time on scrambled integer keys and 0.71-0.79 on strings, and 1.02-1.43x on dense ids. Dense ids are what #347 had to win back; `bench_small_hits_udm` stays out of the score. See [Hits in cache-resident tables (1000 to 16000 entries)](#hits-in-cache-resident-tables-1000-to-16000-entries-450-against-main-346-main-takes-041-061-of-450s-time-on-scrambled-integer-keys-and-071-079-on-strings-from-a-quiet-loop-and-a-busy-one-and-102-143x-of-it-on-dense-ids-0n-1-which-a-multiplicative-hash-places-without-collisions----450s-best-case-and-the-keys-redpandas-and-osrms-callers-have).
+- `small_map` (`include/ankerl/small_map.h`, opt-in): 1 to 4 entries inside the object, up to 32 in a block without an index. All operations 0.50 of `map`'s time for 1 to 32 entries, no allocation up to 4; moves of string maps are slower. See [`small_map` and `small_set`, an opt-in map ...](#small_map-and-small_set-an-opt-in-map-with-n-elements-inside-the-object-then-one-block-with-a-fingerprint-per-element-and-no-index-up-to-32-then-an-ordinary-map-many-maps-of-1-to-4-entries-take-024-040-of-maps-time-and-allocate-nothing-8-to-32-entries-068-079-with-one-to-three-allocations-instead-of-five-to-seven-kept).
 
 ### #331, counting into a small table under clang 11-12% behind 4.1.2: about one cycle per row of latency in the 16-slot group's compare, on a table whose first slot almost always hits; #329's sentinel takes 0.1-0.3 cycles of it under clang and all of it under gcc, and nothing tried closes the rest
 
@@ -4787,6 +4789,8 @@ What this says and does not say:
 
 Declined for the default map on that trade: the large-map lookup keeps #329's gain. An opt-in small mode (a template option or its own alias) would not have the price, and is worth building only for a caller with many tiny maps and a measured need.
 
+**Later (2026-12-22):** built as its own type, see [`small_map` and `small_set`, an opt-in map ...](#small_map-and-small_set-an-opt-in-map-with-n-elements-inside-the-object-then-one-block-with-a-fingerprint-per-element-and-no-index-up-to-32-then-an-ordinary-map-many-maps-of-1-to-4-entries-take-024-040-of-maps-time-and-allocate-nothing-8-to-32-entries-068-079-with-one-to-three-allocations-instead-of-five-to-seven-kept).
+
 ### Hits in cache-resident tables (1000 to 16000 entries), 4.5.0 against main (#346): main takes 0.41-0.61 of 4.5.0's time on scrambled integer keys and 0.71-0.79 on strings, from a quiet loop and a busy one, and 1.02-1.43x of it on dense ids 0..n-1, which a multiplicative hash places without collisions -- 4.5.0's best case, and the keys Redpanda's and OSRM's callers have
 
 *2026-09-28 · #346 · info · Ryzen 9 7950X, clang 22 and gcc 16; `scripts/ab/small_hits.sh 5 v4.5.0 origin/main` over `scripts/ab/small_hits.cpp`, one header per binary, five rounds with the binaries rotated, medians; each size is five tables across its octave, geomean*
@@ -4846,6 +4850,76 @@ The idea from #347: give every key a lane inside its home group, the four hash b
 **What this says.** On dense ids the scalar check takes 9-15% off a quiet hit and nothing off a busy one, where the loop around the lookup hides the difference. Any other key misses its lane often enough to turn a predicted branch into a mispredicted one (the miss rate was not counted): 1.3-1.8x on scrambled integers. The two other ideas in #347 are already answered. More hash bits beside the fingerprint is the second fingerprint, 0.975 ([Three layouts borrowed from other maps, all lost](#three-layouts-borrowed-from-other-maps-all-lost-line-aligned-value-indices-a-second-fingerprint-in-the-index-word-a-16-bit-index)). A different probe for tiny tables cannot be picked without a branch on every lookup, unless it is a separate map type. What a hit pays over 4.x and `flat_wmap` is the value index, a third dependent load ([The 10 instructions per hit against `indivi::flat_wmap`, accounted](#the-10-instructions-per-hit-against-indiviflat_wmap-accounted-367-clang-only-gcc-runs-14-fewer-and-the-10-cycles-are-the-third-dependent-load-on-both)), and nothing in #347 removes it.
 
 **What it does not say.** No score or caller-corpus run: a change that loses 1.3-1.8x on the scored key pattern cannot pass them. A lane check without a branch (a conditional select of the slot) was not tried. It would still pay for the SIMD compare on every miss of the lane, so it could only add instructions to the scrambled case.
+
+### `small_map` and `small_set`, an opt-in map with N elements inside the object, then one block with a fingerprint per element and no index up to 32, then an ordinary map: many maps of 1 to 4 entries take 0.24-0.40 of `map`'s time and allocate nothing, 8 to 32 entries 0.68-0.79 with one to three allocations instead of five to seven; kept
+
+*2026-12-22 · #304 · kept · Ryzen 9 7950X, clang 23 and gcc 16; `scripts/ab/small_map.sh`, 8 rounds alternated between the variants, medians; other work on the machine during three of the rounds*
+
+[The #304 entry](#small-maps-two-variants-from-304-prototyped-and-measured-against-main-over-20000-maps-of-1-to-32-entries-no-index-below-eight-entries-makes-a-map-of-up-to-four-entries-106-23x-faster-to-build-12-22x-faster-to-destroy-and-its-lookups-15-37x-faster-but-puts-back-the-empty-table-test-329-took-out-of-every-lookup-a-two-group-minimum-index-helps-a-one--or-two-entry-integer-map-2-28-and-builds-32-entries-117-161x-slower-neither-was-kept) declined an index-free small mode for the default map, because every lookup in every map would pay for the test, and left an opt-in type open. This is that type, `include/ankerl/small_map.h`. `map` does not change.
+
+Three states, all with the elements contiguous and in `map`'s order:
+
+| state | elements | lookup | memory |
+|---|---|---|---|
+| inline | up to N (4) | `KeyEqual` on each, no hash | none |
+| block | up to 32 | 32 fingerprint bytes compared with SSE2, then the keys that match; the byte's position is the element's | one allocation: 32 bytes rounded up to whole elements, and room for 8, 16 or 32 elements |
+| large | more | `map`'s | a `detail::table` in the storage of the inline elements |
+
+It only goes down that list. Erasing does not bring it back.
+
+`small_map` / `map`, `uint64_t` values, below 1 is faster. Geomean over both compilers, both key types, and 1000 maps (hot) and 20000 (cold). "mix" draws the sizes from a geometric distribution with mean 5. The last row counts build and find twice. Control 1.003.
+
+`uint64_t` keys:
+
+| entries per map | 1 | 2 | 4 | 8 | 16 | 32 | mix |
+|---|---|---|---|---|---|---|---|
+| build | 0.08 | 0.08 | 0.12 | 0.38 | 0.63 | 0.85 | 0.31 |
+| find, present | 0.53 | 0.78 | 0.81 | 0.73 | 0.69 | 0.77 | 0.94 |
+| find, absent | 0.29 | 0.35 | 0.43 | 0.59 | 0.75 | 0.74 | 0.56 |
+| iterate | 0.72 | 0.81 | 0.79 | 0.75 | 0.56 | 0.54 | 1.29 |
+| move | 0.38 | 0.46 | 0.61 | 0.46 | 0.47 | 0.50 | 0.97 |
+| copy | 0.02 | 0.05 | 0.07 | 0.42 | 0.44 | 0.48 | 0.29 |
+| erase half by key | 0.41 | 0.40 | 0.37 | 0.67 | 0.82 | 1.00 | 0.66 |
+| destroy | 0.02 | 0.03 | 0.03 | 0.34 | 0.28 | 0.28 | 0.28 |
+| all | **0.18** | **0.23** | **0.27** | **0.53** | **0.58** | **0.65** | **0.56** |
+
+`std::string` keys, 8 to 40 characters:
+
+| entries per map | 1 | 2 | 4 | 8 | 16 | 32 | mix |
+|---|---|---|---|---|---|---|---|
+| build | 0.25 | 0.27 | 0.44 | 0.75 | 0.85 | 1.10 | 0.62 |
+| find, present | 0.39 | 0.59 | 0.73 | 0.91 | 0.87 | 0.91 | 0.75 |
+| find, absent | 0.26 | 0.32 | 0.44 | 0.84 | 0.83 | 0.85 | 0.60 |
+| iterate | 0.91 | 0.67 | 0.50 | 1.00 | 0.96 | 0.98 | 1.22 |
+| move | 1.24 | 1.88 | 3.87 | 1.14 | 1.23 | 1.31 | 2.71 |
+| copy | 0.08 | 0.23 | 0.33 | 0.79 | 0.88 | 0.93 | 0.74 |
+| erase half by key | 0.52 | 0.50 | 0.57 | 0.89 | 0.88 | 0.89 | 0.74 |
+| destroy | 0.16 | 0.34 | 0.49 | 0.80 | 0.80 | 0.81 | 0.74 |
+| all | **0.33** | **0.45** | **0.60** | **0.87** | **0.89** | **0.96** | **0.81** |
+
+All cells: 0.503; integer / string keys: clang 0.403 / 0.687, gcc 0.367 / 0.628.
+
+Allocations and bytes for building one map (string keys without the strings' own):
+
+| entries | 1 | 2 | 3-4 | 5-8 | 9-16 | 17-32 | `sizeof` |
+|---|---|---|---|---|---|---|---|
+| `map<u64, u64>` | 2, 368 | 3, 400 | 4, 464 | 5, 592 | 6, 848 | 7, 1360 | 64 |
+| `small_map<u64, u64>` | 0 | 0 | 0 | 1, 160 | 2, 448 | 3, 992 | 72 |
+| `map<string, u64>` | 2, 392 | 3, 472 | 4, 632 | 5, 952 | 6, 1592 | 7, 2872 | 64 |
+| `small_map<string, u64>` | 0 | 0 | 0 | 1, 360 | 2, 1040 | 3, 2360 | 168 |
+
+What was tried and not kept, each as time against the version it was tried on:
+- No block state, from inline straight to `map`: 8 to 32 entries were 1.06-1.27x `map`, because the switch builds an index on top of what `map` does. With the block those sizes took 0.67-0.75 of that version's time.
+- A pointer to the elements in the object, so that `begin()` and the scan do not test the state: 0.908 where the same version without it had 0.913, for 8 more bytes and slower moves.
+- The insert into a block forced inline: 0.963 against 0.968 out of line. Not worth more code in every caller, see [Insert: what it inlines into its caller, and the call boundary](#insert-what-it-inlines-into-its-caller-and-the-call-boundary).
+- A first block of 16 elements instead of 8: 0.972 against 0.968, and 128 bytes more at 5 to 8 integer entries.
+- About eighty small changes to the scan, the growth and the state tests, measured with instructions/4 + 14 x mispredicted branches: five kept (an unused fingerprint is 0, so that a lookup needs no mask for the count; a miss in a block is `nullptr`; internal constructors without `reserve()`; `contains()` asks the large map's; `end()` tests the state once). The rest of the first forty re-measured at 0.995-1.047, the rest of the second forty did not beat the version they started from. That estimate correlates with the time at 0.96 hot and 0.89 cold, but it missed most of what the block state gains (0.98-1.03 where the time said 0.87-0.91), so a layout has to be timed.
+
+**What this says and does not say.**
+- Moving is where it loses: inline elements move one by one, so four strings take 3.9x a `map`'s move, and iterators do not survive a move.
+- Iterating maps of mixed sizes is 1.25: `begin()` and `end()` test which state the map is in, and with mixed sizes that branch is not predictable (inferred, not counted).
+- From 32 entries a build is level (0.97). Element 33 builds the index from scratch, and sizes above 32 were not measured.
+- N was measured at 4 only. The fingerprint compare is a loop without SSE2, so ARM is correct and not measured.
 
 ## Other maps
 

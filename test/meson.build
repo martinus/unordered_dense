@@ -105,6 +105,7 @@ test_sources = [
     'unit/segmented_vector_allocators.cpp',
     'unit/set_or_map_types.cpp',
     'unit/set.cpp',
+    'unit/small_map.cpp',
     'unit/std_hash.cpp',
     'unit/swap.cpp',
     'unit/table_allocators.cpp',

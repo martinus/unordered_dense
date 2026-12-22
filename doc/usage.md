@@ -715,6 +715,80 @@ within 0.998-1.001 of the instructions and within 1% of the time under clang and
 
 `scripts/ab/realloc_vector.sh` measures it, and the numbers are in `notes/index-design.md`.
 
+## `small_map` and `small_set`
+
+`include/ankerl/small_map.h` is an optional header with a map and a set that keep their first `N`
+elements inside the object. It is for programs with very many tables of a few elements each:
+
+```cpp
+#include <ankerl/small_map.h>
+
+using map_t = ankerl::unordered_dense::small_map<uint64_t, uint64_t>;    // N is 4
+using set_t = ankerl::unordered_dense::small_set<std::string, 8>;
+```
+
+`small_map<Key, T, N, Hash, KeyEqual, Allocator>` goes through three states as it grows, and
+behaves the same in all of them:
+
+| elements | where they are | what a lookup does |
+|---|---|---|
+| up to `N` | in the object, no allocation | compares the key with each; the hash is never called |
+| up to 32 | one block on the heap, with one byte of each hash in front, room for 8, 16 or 32 | compares all the hash bytes at once, then the keys that match |
+| more | an ordinary `map` | as `map` |
+
+Time against `map`, below 1 is faster (Ryzen 9 7950X, average over clang 23 and gcc 16 and over
+`uint64_t` and `std::string` keys with `uint64_t` values, 1000 and 20000 maps):
+
+| entries per map | 1 | 2 | 4 | 8 | 16 | 32 | mixed, 5 on average |
+|---|---|---|---|---|---|---|---|
+| build | 0.14 | 0.15 | 0.23 | 0.53 | 0.73 | 0.97 | 0.44 |
+| find, present | 0.46 | 0.68 | 0.77 | 0.82 | 0.77 | 0.84 | 0.84 |
+| find, absent | 0.28 | 0.34 | 0.43 | 0.70 | 0.79 | 0.79 | 0.58 |
+| iterate | 0.81 | 0.74 | 0.63 | 0.87 | 0.73 | 0.73 | 1.25 |
+| move | 0.68 | 0.93 | 1.54 | 0.73 | 0.76 | 0.80 | 1.62 |
+| copy | 0.04 | 0.11 | 0.15 | 0.57 | 0.62 | 0.67 | 0.47 |
+| erase half by key | 0.46 | 0.45 | 0.46 | 0.77 | 0.85 | 0.95 | 0.70 |
+| destroy | 0.05 | 0.09 | 0.11 | 0.53 | 0.47 | 0.47 | 0.46 |
+| all | **0.24** | **0.32** | **0.40** | **0.68** | **0.72** | **0.79** | **0.68** |
+
+"all" counts build and find twice. Integer keys gain more than strings: 0.18-0.65 against 0.33-0.96
+from 1 to 32 elements, and building a map of 32 strings takes 1.10 times as long.
+
+And what building one `<uint64_t, uint64_t>` allocates, in number of allocations and bytes in total:
+
+| entries | 1 | 4 | 5-8 | 9-16 | 17-32 |
+|---|---|---|---|---|---|
+| `map` | 2, 368 | 4, 464 | 5, 592 | 6, 848 | 7, 1360 |
+| `small_map` | **0** | **0** | 1, 160 | 2, 448 | 3, 992 |
+
+* **Elements are in the same order as in `map`**: insertion order, and an erase moves the last
+  element into the hole.
+* **Moving or swapping a `small_map` invalidates iterators, pointers and references**, because the
+  elements inside the object move one by one. With integers that still takes 0.38-0.61 of the time
+  moving a `map` takes, but with four `std::string` keys inside it takes 3.9 times as long. An insert
+  or `reserve()` can move the elements as well, as with `map`.
+* **It gets as large as its elements.** `N` elements are in every object, used or not: with `N` = 4 a
+  `small_map<uint64_t, uint64_t>` has 72 bytes (`map` has 64) and a `small_map<std::string, uint64_t>`
+  168. Choose `N` for the size most of your maps have.
+* **It never goes back to an earlier state** when elements are erased or on `clear()`, so a size that
+  goes up and down around a limit does not switch each time. Only a moved-from object is empty and
+  small again. `is_small()` says whether the elements are inside the object.
+* **Iterators are plain pointers**, and `data()` returns the first element. `reserve(n)` and the
+  constructor's capacity make room for `n` elements, not for buckets.
+* **What `map` has and this does not**: `extract()`, `replace()`, `replace_key()`, `merge()`, `values()`,
+  `lookup()`, `hash_for()`, `visit()`, `clear(clear_mode)`, and `rehash()`, `bucket_count()`,
+  `load_factor()` and `max_load_factor()`, and the overloads of `try_emplace()` and
+  `insert_or_assign()` with a hint. There is no `segmented_` or `pmr::` alias, but the last
+  template parameter takes any allocator for `std::pair<Key, T>` (`Key` for a set). `Key` and `T` have
+  to be complete types where the map is a member.
+* **If an insert throws, a map of up to 32 elements is unchanged**, except that a type that cannot be
+  copied and whose move throws can lose elements when it has to move them, as in a `std::vector`. With
+  more elements it is what `map` does. As there, an erase fills the hole by move assignment, and if
+  that throws half way the last key can be in the map twice; and a hash or key_equal whose move throws
+  ends the program when the map grows past 32.
+
+`scripts/ab/small_map.sh` measures it, and the numbers are in `notes/index-design.md`.
+
 ## Huge Pages
 
 A lookup touches two or three random addresses - the group's block, the value it points at, and for a string key its body - and on 4 KB pages each of them is an address translation. A first-level data TLB holds on the order of 64-96 entries, a few hundred KB, so any table larger than that pays an L2 TLB lookup per access, and on a dependent chain that lookup is latency. Measured on this library's own scored benchmark by running the same binary with its heap on 2 MB pages: **2.6% (gcc) to 3.6% (clang) over the whole score, 5-8% on churn and on random finds at 50000 entries, and 22% of a lookup past the last-level cache**. Nothing asks for huge pages by default, and on the common Linux setting (`/sys/kernel/mm/transparent_hugepage/enabled` = `madvise`) nothing gets them without asking. There are two ways to ask.
@@ -1064,7 +1138,7 @@ A simple demo script can be found in `test/modules`.
 The module exports everything public in `unordered_dense.h`: `map`, `set`, `segmented_map`, `segmented_set`,
 their `pmr::` versions, `map_view`, `set_view`, `segmented_vector`, the bucket types, the hash and its traits,
 `clear_mode`, `trust`, `verify_level` and `std::erase_if`. The optional headers (`huge_page_allocator.h`,
-`mapped_view.h`, `realloc_vector.h`) are not part of it. The module also compares fingerprints without SSE2,
+`mapped_view.h`, `realloc_vector.h`, `small_map.h`) are not part of it. The module also compares fingerprints without SSE2,
 see [Disabling the Vector Probe](#disabling-the-vector-probe).
 
 ## Disabling the Vector Probe

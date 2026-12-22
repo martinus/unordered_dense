@@ -1,4 +1,5 @@
 #include <ankerl/realloc_vector.h>
+#include <ankerl/small_map.h>
 #include <ankerl/unordered_dense.h>
 
 #include <array>
@@ -37,6 +38,10 @@ template class ud::realloc_vector<std::list<int>>;
 template class ud::realloc_vector<std::string>;
 template class ud::detail::
     table<int, int, ud::hash<int>, std::equal_to<int>, ud::realloc_vector<std::pair<int, int>>, ud::bucket_type::group>;
+// small_map.h, an opt-in header: every member, inline, in a block and as an ordinary map
+template class ud::detail::small_table<int, int, 4, ud::hash<int>, std::equal_to<int>, std::allocator<std::pair<int, int>>>;
+template class ud::detail::
+    small_table<std::string, void, 2, ud::hash<std::string>, std::equal_to<std::string>, std::allocator<std::string>>;
 // the trait's specializations for the standard library: fold expressions and the unique_ptr pointer
 static_assert(ud::is_trivially_relocatable_v<std::tuple<int, std::unique_ptr<int>, std::optional<std::shared_ptr<int>>>>);
 static_assert(ud::is_trivially_relocatable_v<std::variant<int, std::weak_ptr<int>>>);
@@ -76,9 +81,14 @@ auto main() -> int {
         strings.emplace_back(std::to_string(i));
     }
 
+    auto small = ud::small_map<std::string, int>();
+    for (int i = 0; i < 100; ++i) {
+        small[std::to_string(i)] = i;
+    }
+
     if (map.size() != 5000 || !map.contains("1" + std::string(200, 'x')) || set.size() != 3 || segmented.size() != 1000 ||
         view.size() != 1000 || view.at(500) != 1000 || reallocs.size() != 1000 || reallocs.at(999) != 999 ||
-        strings.size() != 100 || strings[99] != "99") {
+        strings.size() != 100 || strings[99] != "99" || small.size() != 100 || small.at("99") != 99) {
         std::puts("unexpected result");
         return 1;
     }

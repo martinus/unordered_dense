@@ -99,7 +99,7 @@ it before and after a timed run and keep both outputs with the numbers.
 **`AB_BUILD`.** These scripts stop when it is unset: `clear_sparse.sh`, `drift_variants.sh`,
 `erase_bulk.sh`, `find_segmented.sh`, `index_load.sh`, `load_factor.sh`, `mapped_view.sh`,
 `probe_sequence.sh` (`time` and `score`), `realloc_vector.sh`, `redpanda_lb.sh`,
-`segment_size.sh`, `small_hits.sh`, `small_maps.sh`, `teardown_order.sh` and
+`segment_size.sh`, `small_hits.sh`, `small_map.sh`, `small_maps.sh`, `teardown_order.sh` and
 `try_emplace_hit.sh`. Every other script falls back to `mktemp -d`, which lands on `/tmp`.
 `shape_search/run.sh` uses `SS` instead.
 
@@ -107,7 +107,7 @@ it before and after a timed run and keep both outputs with the numbers.
 
 | unset `AB_CORE` | scripts |
 |---|---|
-| pins to core 2 | `caller_corpus.sh`, `clear_sparse.sh`, `drift_variants.sh`, `find_segmented.sh`, `hash_others.sh`, `load_factor.sh`, `redpanda_lb.sh`, `shape_search/run.sh`, `small_hits.sh`, `small_maps.sh`, `teardown_order.sh`, `try_emplace_hit.sh` |
+| pins to core 2 | `caller_corpus.sh`, `clear_sparse.sh`, `drift_variants.sh`, `find_segmented.sh`, `hash_others.sh`, `load_factor.sh`, `redpanda_lb.sh`, `shape_search/run.sh`, `small_hits.sh`, `small_map.sh`, `small_maps.sh`, `teardown_order.sh`, `try_emplace_hit.sh` |
 | pins nothing | `back_pointer.sh`, `bench_readme.sh`, `erase_bulk.sh`, `huge_pages.sh`, `index_load.sh`, `mapped_view.sh`, `maps_one.sh`, `perwl.sh`, `place_inline.sh`, `prefetch_index.sh`, `prefetch_lines.sh`, `probe_sequence.sh`, `realloc_vector.sh`, `rehash_size.sh`, `same_binary.sh`, `segment_size.sh`, `value_prefetch.sh` |
 | not read | `alloc_timeline.sh`, `maps.sh`, `move_home.sh`, `probe_length.sh`, `run.sh`, `solo.sh`, `window.sh`; `regen.sh` takes `-o CORE` (default 2) |
 
@@ -1162,6 +1162,7 @@ number. Runtimes are on the 7950X unless noted; "-" means the script does not sa
 | `prefetch_lines.sh` | which lines of a block to prefetch | #252 | - | - |
 | `small_hits.sh` | hits in tables of 1000 to 16000 entries, across releases | #346 | - | - |
 | `small_maps.sh` + `small_maps_variants.py` | many maps of 0 to 32 entries | #304 | - | - |
+| `small_map.sh` | `small_map` against `map`, or one header against another, 1 to 32 entries: every operation, and allocations | #304 | ~40 s per round | `1` |
 | `clear_sparse.sh` | what `clear()` costs on a sparse table | #381 | ~40 min a pass per compiler (Threadripper 3995WX) | - |
 | `unique.cpp` | uniquing a vector with `replace()` + `extract()` | - | - | - |
 | `bulk_visit.cpp`, `range_insert.cpp`, `replace_bulk.cpp`, `merge.cpp` | the bulk pipelines | #242, #247, #248, #257 | - | built by hand |
@@ -1170,6 +1171,7 @@ number. Runtimes are on the 7950X unless noted; "-" means the script does not sa
 scripts/ab/huge_pages.sh [-c COMPILER] [-k u64|str|big] [-w build|churn|find|ie] [-n SIZE] [-p] [rounds] [alloc...]
 scripts/ab/prefetch_lines.sh [-c COMPILER] [-k group|big] [-s probe|full] [-n BLOCKS] [-r REPS] [rounds] [mode...]
 AB_BUILD=/home/martinus/gra/x scripts/ab/small_hits.sh [ROUNDS] [REV...]          # default v4.5.0 origin/main; "wt" is the working tree
+AB_BUILD=/home/martinus/gra/x scripts/ab/small_map.sh [ROUNDS] [name=map|small[:INCLUDE_DIR[:N]]...]
 scripts/ab/small_maps_variants.py OUT && AB_BUILD=OUT scripts/ab/small_maps.sh 5 main=OUT/main two=OUT/two A8=OUT/A8
 AB_BUILD=/home/martinus/gra/x scripts/ab/clear_sparse.sh [-r REV] [-c COMPILER] [PASSES]
 ```

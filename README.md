@@ -68,6 +68,7 @@ There is no single best map, so `unordered_dense` comes in a few shapes. Each on
 * [`huge_page::map`](doc/usage.md#huge-pages) for tables of more than a few MB on Linux. It builds 1.7x faster with `uint64_t` keys and churns 1.25x faster. Needs `huge_page_allocator.h`.
 * [`segmented_map`](doc/usage.md#segmented_map-and-segmented_set) if references must stay valid while inserting, or peak memory matters most, and iteration does not. With 28 bytes per `uint64_t` entry it has the lowest peak memory of any map in the benchmark.
 * [`realloc_map`](doc/usage.md#realloc_map-and-realloc_set) if you can't `reserve()` up front and the values are trivially relocatable. It grows its block with `realloc`, and builds 72 byte pairs up to 2.4x faster with glibc. Needs `realloc_vector.h`.
+* [`small_map`](doc/usage.md#small_map-and-small_set) if you have very many maps with only a few elements each. The first 4 (or any `N`) are inside the object and need no allocation. Up to that size it takes 0.24 to 0.40 of the time `map` takes, averaged over all operations, and 0.68 to 0.79 from 8 to 32 elements. It costs a larger object, and moving one moves its elements. Needs `small_map.h`.
 * [`map_view`](doc/usage.md#loading-a-map-from-its-values-and-its-index) to read a saved map in place, e.g. from a memory mapped file. Nothing is copied. `mapped_view.h` does the mapping for you.
 * `pmr::map` whenever you need it. It costs nothing measurable.
 * [`bucket_type::group_big`](doc/usage.md#ankerlunordered_densebucket_typegroup_big) only for more than 2^32 elements.
