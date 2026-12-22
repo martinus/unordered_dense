@@ -769,10 +769,19 @@ struct tuple_format_id<true, Args...> {
 
 template <typename... Args>
 struct tuple_hash_helper : tuple_format_id<((tuple_element_format_id<Args>() != 0) && ...), Args...> {
+    template <typename Arg>
+    [[nodiscard]] static constexpr auto is_nothrow() -> bool {
+        if constexpr (std::is_integral_v<Arg> || std::is_enum_v<Arg>) {
+            return true;
+        } else {
+            return noexcept(hash<Arg>{}(std::declval<Arg const&>()));
+        }
+    }
+
     // Converts the value into 64bit. If it is an integral type, just cast it. Mixing is doing the rest.
     // If it isn't an integral we need to hash it.
     template <typename Arg>
-    [[nodiscard]] constexpr static auto to64(Arg const& arg) -> std::uint64_t {
+    [[nodiscard]] constexpr static auto to64(Arg const& arg) noexcept(is_nothrow<Arg>()) -> std::uint64_t {
         if constexpr (std::is_integral_v<Arg> || std::is_enum_v<Arg>) {
             return static_cast<std::uint64_t>(arg);
         } else {
@@ -790,7 +799,9 @@ struct tuple_hash_helper : tuple_format_id<((tuple_element_format_id<Args>() != 
     // not, we hash the object and use this for the array. Size of the array is known at compile time, and memcpy is optimized
     // away, so filling the buffer is highly efficient. Finally, call hash_bytes with this buffer.
     template <typename T, std::size_t... Idx>
-    [[nodiscard]] static auto calc_hash(T const& t, std::index_sequence<Idx...> /*unused*/) noexcept -> std::uint64_t {
+    [[nodiscard]] static auto calc_hash(T const& t,
+                                        std::index_sequence<Idx...> /*unused*/) noexcept((is_nothrow<Args>() && ...))
+        -> std::uint64_t {
         auto h = std::uint64_t{};
         ((h = mix64(h, to64(std::get<Idx>(t)))), ...);
         return h;
@@ -800,7 +811,8 @@ struct tuple_hash_helper : tuple_format_id<((tuple_element_format_id<Args>() != 
 template <typename... Args>
 struct hash<std::tuple<Args...>> : tuple_hash_helper<Args...> {
     using is_avalanching = void;
-    auto operator()(std::tuple<Args...> const& t) const noexcept -> std::uint64_t {
+    auto operator()(std::tuple<Args...> const& t) const
+        noexcept((tuple_hash_helper<Args...>::template is_nothrow<Args>() && ...)) -> std::uint64_t {
         return tuple_hash_helper<Args...>::calc_hash(t, std::index_sequence_for<Args...>{});
     }
 };
@@ -808,7 +820,9 @@ struct hash<std::tuple<Args...>> : tuple_hash_helper<Args...> {
 template <typename A, typename B>
 struct hash<std::pair<A, B>> : tuple_hash_helper<A, B> {
     using is_avalanching = void;
-    auto operator()(std::pair<A, B> const& t) const noexcept -> std::uint64_t {
+    auto operator()(std::pair<A, B> const& t) const
+        noexcept(tuple_hash_helper<A, B>::template is_nothrow<A>() && tuple_hash_helper<A, B>::template is_nothrow<B>())
+            -> std::uint64_t {
         return tuple_hash_helper<A, B>::calc_hash(t, std::index_sequence_for<A, B>{});
     }
 };
@@ -1273,6 +1287,11 @@ private:
         }
     };
 
+    // Elements are made and destroyed as std::vector does it, through the allocator, because it may have a
+    // say: std::pmr::polymorphic_allocator hands its resource on to an element that takes one.
+    // std::allocator has none, and its elements are made and destroyed directly.
+    static constexpr bool is_std_allocator = std::is_same_v<Allocator, std::allocator<T>>;
+
     // Slow path, once per segment, so out of line: the allocator's allocation path stays out of every
     // insert site (#395).
     ANKERL_UNORDERED_DENSE_NOINLINE void increase_capacity() {
@@ -1328,12 +1347,21 @@ private:
     // reused or malloc_trim() is called, which std::unordered_map shares. notes/index-design.md,
     // "Tearing a segmented_map down in reverse".
     void destroy_tail(std::size_t new_size) {
-        if constexpr (!std::is_trivially_destructible_v<T>) {
+        if constexpr (!is_std_allocator || !std::is_trivially_destructible_v<T>) {
             for (auto i = m_size; i != new_size; --i) {
-                operator[](i - 1).~T();
+                destroy(operator[](i - 1));
             }
         }
         m_size = new_size;
+    }
+
+    void destroy(T& element) {
+        if constexpr (is_std_allocator) {
+            element.~T();
+        } else {
+            auto alloc = Allocator(m_blocks.get_allocator());
+            std::allocator_traits<Allocator>::destroy(alloc, std::addressof(element));
+        }
     }
 
 public:
@@ -1471,7 +1499,7 @@ public:
     }
 
     void pop_back() {
-        back().~T();
+        destroy(back());
         --m_size;
     }
 
@@ -1535,10 +1563,16 @@ public:
         if (m_size == capacity()) {
             increase_capacity();
         }
-        auto* ptr = static_cast<void*>(std::addressof(operator[](m_size)));
-        auto& ref = *::new (ptr) T(std::forward<Args>(args)...);
+        auto* ptr = std::addressof(operator[](m_size));
+        if constexpr (is_std_allocator) {
+            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the segment owns it
+            ptr = ::new (static_cast<void*>(ptr)) T(std::forward<Args>(args)...);
+        } else {
+            auto alloc = Allocator(m_blocks.get_allocator());
+            std::allocator_traits<Allocator>::construct(alloc, ptr, std::forward<Args>(args)...);
+        }
         ++m_size;
-        return ref;
+        return *ptr;
     }
 
     void clear() {
@@ -1782,13 +1816,16 @@ private:
     }
 
 public:
-    explicit group_storage(allocator_type const& alloc)
-        : allocator_holder<allocator_type>(alloc) {}
+    // From the table's allocator, which is for another type. Its conversion may be explicit.
+    template <typename A, std::enable_if_t<!std::is_same_v<A, group_storage>, bool> = true>
+    explicit group_storage(A const& alloc)
+        : allocator_holder<allocator_type>(allocator_type(alloc)) {}
     // std::vector's allocator-extended move: takes the array if the allocators are equal, copies it
     // otherwise and leaves other as it was.
+    template <typename A>
     // NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved) -- moved from member by member
-    group_storage(group_storage&& other, allocator_type const& alloc)
-        : allocator_holder<allocator_type>(alloc) {
+    group_storage(group_storage&& other, A const& alloc)
+        : allocator_holder<allocator_type>(allocator_type(alloc)) {
         if (this->alloc() == other.alloc()) {
             steal(other);
         } else {
@@ -3414,6 +3451,23 @@ private:
         rebuild_index(static_cast<std::uint8_t>(m_shifts - 1));
     }
 
+    // target = std::move(from), without an exception where that is possible: a class with a user written
+    // operator= that is not noexcept often has a move or copy constructor that is, and an assignment that
+    // stops half way leaves a key that the index does not have.
+    template <typename V>
+    static void replace_value(V& target, std::remove_reference_t<V>&& from) noexcept(noexcept(target = std::move(from)) ||
+                                                                                     std::is_nothrow_move_constructible_v<V>) {
+        if constexpr (!std::is_nothrow_move_assignable_v<V> && std::is_nothrow_move_constructible_v<V> &&
+                      std::is_move_assignable_v<V>) {
+            target.~V();
+            ::new (static_cast<void*>(std::addressof(target))) V(std::move(from));
+        } else {
+            target = std::move(from);
+        }
+    }
+    static constexpr bool replace_value_is_nothrow =
+        std::is_nothrow_move_assignable_v<value_type> || std::is_nothrow_move_constructible_v<value_type>;
+
     // The hash that finish_erase() needs to move the last value into the hole. A hash that may throw is
     // asked before the erase changes anything. One that does not is asked by finish_erase(), when both
     // values have arrived in the cache, and what is passed on is empty: a zero cost an instruction.
@@ -3436,7 +3490,14 @@ private:
         if (value_idx_to_remove != m_values.size() - 1) {
             // no luck, we'll have to replace the value with the last one and update the index accordingly
             auto& val = m_values[value_idx_to_remove];
-            val = std::move(m_values.back());
+            if constexpr (replace_value_is_nothrow) {
+                replace_value(val, std::move(m_values.back()));
+            } else {
+                // There is no way back from a value that is half replaced in the middle of the others.
+                fill_or_reset([&] {
+                    replace_value(val, std::move(m_values.back()));
+                });
+            }
 
             // update the value index of the moved entry
             auto const values_idx_back = static_cast<value_idx_type>(m_values.size() - 1);
@@ -3764,12 +3825,14 @@ private:
     // normal exit has none by construction, and folding the two would inline a compaction loop that
     // can never run into the merge's hot path.
     void compact_and_reindex(std::size_t keep, std::size_t from) {
-        auto const n = m_values.size();
-        for (auto i = from; i < n; ++i, ++keep) {
-            if (keep != i) {
-                m_values[keep] = std::move(m_values[i]);
+        fill_or_reset([&] {
+            auto const n = m_values.size();
+            for (auto i = from; i < n; ++i, ++keep) {
+                if (keep != i) {
+                    replace_value(m_values[keep], std::move(m_values[i]));
+                }
             }
-        }
+        });
         drop_tail_and_reindex(keep);
     }
 
@@ -3895,11 +3958,18 @@ private:
                     // Stays behind. merge() is a writing operation, so a hit here pays for its own
                     // drift the same way one inside try_emplace does.
                     move_home(r.group_idx, r.lane, mh);
-                    if (write != read) {
-                        *write = std::move(value);
+                    // as with the placement below: a move that throws leaves a value to drop
+                    auto const has_moved = write != read;
+                    if constexpr (!replace_value_is_nothrow) {
+                        ++read;
+                    }
+                    if (has_moved) {
+                        replace_value(*write, std::move(value));
                     }
                     ++write;
-                    ++read;
+                    if constexpr (replace_value_is_nothrow) {
+                        ++read;
+                    }
                     continue;
                 }
                 // Room in the index first, so that running out of memory for it leaves this element
@@ -4255,10 +4325,11 @@ public:
         copy_buckets(other);
     }
 
-    // Unconditionally noexcept, and honestly so: it hands over other's own allocator, so the
-    // assignment below always takes the branch that takes the buffers over rather than the one
-    // that moves elements into freshly allocated memory.
-    table(table&& other) noexcept
+    // It hands over other's own allocator, so nothing is allocated here. What is left to throw is a
+    // value container whose move allocates (libstdc++'s std::deque), and a hash or comparison that can
+    // only be copied.
+    table(table&& other) noexcept(std::is_nothrow_move_constructible_v<value_container_type> &&
+                                  std::is_nothrow_move_constructible_v<Hash> && std::is_nothrow_move_constructible_v<KeyEqual>)
         : table(std::move(other), other.m_values.get_allocator()) {}
 
     // Uses alloc, unconditionally. It used to construct empty and then move-assign, which cannot
@@ -4274,7 +4345,7 @@ public:
         std::is_nothrow_constructible_v<value_container_type, value_container_type&&, allocator_type const&> &&
         std::is_nothrow_constructible_v<bucket_container_type, bucket_container_type&&, allocator_type const&> &&
         std::is_nothrow_move_constructible_v<Hash> && std::is_nothrow_move_constructible_v<KeyEqual>)
-        : table(std::move(other), copy_index_if_unequal(bucket_container_type(alloc), other, alloc), alloc) {}
+        : table(std::move(other), copy_index_if_unequal(bucket_container_type(alloc), other, alloc), other.m_shifts, alloc) {}
 
 private:
     // What the constructor above has to allocate for the index, done before a value moves: with the
@@ -4290,24 +4361,28 @@ private:
         return std::move(index);
     }
 
+    // Leaves other empty and usable, once its values, its index and what describes the index are taken,
+    // and returns its load factor. Before the hash and the comparison are moved, because that can throw.
+    [[nodiscard]] static auto empty_moved_from(table& other) noexcept -> float {
+        // When the allocators differ the values moved element by element, so other still holds them and
+        // its index. An empty table needs no buckets, so this hands nothing back to it.
+        other.m_values.clear();
+        other.m_buckets.clear();
+        other.m_shifts = initial_shifts;
+        return std::exchange(other.m_max_load_factor, default_max_load_factor);
+    }
+
     // The rest of that constructor. index is empty if other's own is to be taken.
     // NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved) -- moved from member by member
-    table(table&& other, bucket_container_type&& index, allocator_type const& alloc)
+    table(table&& other, bucket_container_type&& index, std::uint8_t shifts, allocator_type const& alloc)
         : m_values(take_values(other, alloc))
         , m_buckets(index.empty() ? std::move(other.m_buckets) : std::move(index), alloc)
         , m_max_bucket_capacity(std::exchange(other.m_max_bucket_capacity, 0))
         , m_group_mask(std::exchange(other.m_group_mask, 0))
-        , m_max_load_factor(std::exchange(other.m_max_load_factor, default_max_load_factor))
+        , m_max_load_factor(empty_moved_from(other))
         , m_hash(std::move(other.m_hash))
         , m_equal(std::move(other.m_equal))
-        , m_shifts(std::exchange(other.m_shifts, initial_shifts)) {
-        // When the allocators differ the values moved element by element, so other still holds them
-        // and its index. Either way it has to come out of this as an empty, usable table, which the
-        // exchanges above have already made the rest of it -- and an empty table needs no buckets, so
-        // this hands nothing back to it.
-        other.m_values.clear();
-        other.m_buckets.clear();
-    }
+        , m_shifts(shifts) {}
 
 public:
     table(std::initializer_list<value_type> ilist,
@@ -4878,12 +4953,31 @@ public:
         auto& target_key = const_cast<key_type&>(get_key(*it));
         auto const old_key_hash = mixed_hash(target_key);
 
-        // Replace the key before doing any index changes. If it throws, no harm done, we are still in a valid state as
-        // we have not modified the index yet.
-        target_key = std::forward<K>(new_key);
-
         auto const value_idx = static_cast<value_idx_type>(it - begin());
         auto const at = slot_of_value(old_key_hash, value_idx);
+
+        // The key before the index: if it throws, the table is as it was. An assignment that can throw may
+        // stop half way, with a key that is neither the old nor the new one, so the new one is made first.
+        // Only a key whose move can throw in every form still can: its element is erased then.
+        if constexpr (std::is_nothrow_assignable_v<key_type&, K&&>) {
+            target_key = std::forward<K>(new_key);
+        } else {
+            auto replacement = key_type(std::forward<K>(new_key));
+            if constexpr (!ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS() ||
+                          noexcept(replace_value(target_key, std::move(replacement)))) {
+                replace_value(target_key, std::move(replacement));
+            } else {
+                auto const mh_back = hash_of_back(value_idx);
+                try {
+                    replace_value(target_key, std::move(replacement));
+                } catch (...) {
+                    erase_group_slot(at.group_idx, at.lane, old_key_hash);
+                    finish_erase(value_idx, mh_back);
+                    throw;
+                }
+            }
+        }
+
         erase_group_slot(at.group_idx, at.lane, old_key_hash);
         place_group(new_key_hash, value_idx);
         return {it, true};
@@ -4898,7 +4992,8 @@ public:
     };
 
     [[nodiscard]] auto locate(iterator it) const -> located {
-        auto const value_idx = static_cast<value_idx_type>(it - cbegin());
+        auto const value_idx =
+            static_cast<value_idx_type>(const_iterator(it) - cbegin()); // not every iterator has a mixed operator-
         auto const mh = mixed_hash(get_key(*it));
         return {value_idx, mh, slot_of_value(mh, value_idx)};
     }

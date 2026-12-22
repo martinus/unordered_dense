@@ -764,3 +764,95 @@ TEST_CASE("segmented_map_destroys_the_last_inserted_value_first") {
     map.clear();
     REQUIRE(log == descending(n));
 }
+
+namespace {
+
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+int g_made_by_allocator = 0;
+
+// Counts what a container makes and destroys through it.
+template <typename T>
+struct constructing_allocator {
+    using value_type = T;
+
+    constructing_allocator() = default;
+    template <typename U>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    constructing_allocator(constructing_allocator<U> const& /*other*/) noexcept {}
+
+    auto allocate(std::size_t n) -> T* {
+        return std::allocator<T>{}.allocate(n);
+    }
+    void deallocate(T* p, std::size_t n) {
+        std::allocator<T>{}.deallocate(p, n);
+    }
+    template <typename... Args>
+    void construct(T* p, Args&&... args) {
+        ::new (static_cast<void*>(p)) T(std::forward<Args>(args)...);
+        if constexpr (std::is_same_v<T, int>) { // and not the pointers to the segments
+            ++g_made_by_allocator;
+        }
+    }
+    void destroy(T* p) {
+        p->~T();
+        if constexpr (std::is_same_v<T, int>) { // and not the pointers to the segments
+            --g_made_by_allocator;
+        }
+    }
+    friend auto operator==(constructing_allocator const& /*a*/, constructing_allocator const& /*b*/) noexcept -> bool {
+        return true;
+    }
+    friend auto operator!=(constructing_allocator const& /*a*/, constructing_allocator const& /*b*/) noexcept -> bool {
+        return false;
+    }
+};
+
+} // namespace
+
+TEST_CASE("segmented_vector_makes_and_destroys_through_its_allocator") {
+    using alloc = constructing_allocator<int>;
+    {
+        auto vec = ankerl::unordered_dense::segmented_vector<int, alloc, sizeof(int) * 16>();
+        for (int i = 0; i < 100; ++i) {
+            vec.emplace_back(i);
+        }
+        REQUIRE(g_made_by_allocator == 100);
+        vec.pop_back();
+        REQUIRE(g_made_by_allocator == 99);
+        auto copy = vec;
+        REQUIRE(g_made_by_allocator == 198);
+        copy.resize(10);
+        REQUIRE(g_made_by_allocator == 109);
+        copy.resize(20);
+        REQUIRE(g_made_by_allocator == 119);
+        REQUIRE(copy[9] == 9);
+        REQUIRE(copy[19] == 0);
+        copy.clear();
+        REQUIRE(g_made_by_allocator == 99);
+    }
+    REQUIRE(g_made_by_allocator == 0);
+}
+
+#if defined(ANKERL_UNORDERED_DENSE_PMR) && defined(__linux__)
+
+// An element that takes a memory resource gets the map's, as in std::pmr::vector. It got the default one.
+TEST_CASE("pmr_segmented_map_hands_its_resource_on") {
+    namespace pmr = ANKERL_UNORDERED_DENSE_PMR;
+    using map_type = ankerl::unordered_dense::pmr::segmented_map<pmr::string, pmr::vector<int>>;
+    auto pool = pmr::monotonic_buffer_resource();
+    auto map = map_type(0, &pool);
+    map.try_emplace("a key", 3U, 7);
+    map["another key"].push_back(1);
+    map.emplace("a third", pmr::vector<int>{1, 2});
+    REQUIRE(map.size() == 3);
+    auto const copy = map_type(map, &pool);
+    for (auto const* m : {&std::as_const(map), &copy}) {
+        for (auto const& entry : *m) {
+            REQUIRE(entry.first.get_allocator().resource() == &pool);
+            REQUIRE(entry.second.get_allocator().resource() == &pool);
+        }
+    }
+    REQUIRE(copy == map);
+}
+
+#endif

@@ -3203,6 +3203,8 @@ A hash that is this library's own without the `noexcept`, new over old, below 1.
 
 **What this says and does not say.** The times are from a machine that was not quiet, and a round spreads by 2-10%, so only the clang integer row is clearly above the noise. Not covered: an element whose own move assignment throws while an erase moves it, `replace_key()`, and a `merge()` whose hash throws in the very last step, where the source's index is rebuilt: the source is empty then.
 
+**Later (2026-12-22):** the first two are covered. An erase, a `merge()` and `replace_key()` make the new value in the place of the old one instead of assigning it where only the assignment can throw, which is the usual class with a user written `operator=`; where neither is safe, the map is empty after a throw. The same change makes `segmented_vector` construct and destroy through its allocator. Both cost nothing: the score's instructions are 1.0000 on all fifteen workloads under both compilers, and so are building, churning and clearing a `segmented_map` of 20000 entries with `std::allocator`, the pmr and the huge page allocator, `uint64_t` and string keys.
+
 ## The rehash and its pipeline
 
 This section covers `fill_buckets_from_values`, the loop that places every value into a new index on growth or `rehash()`. Two changes shipped: the loop walks the value container with an iterator, and it hashes sixteen elements ahead and prefetches the target group. A radix-partitioned rehash was measured twice, once in `unordered_dense` and once ported into boost, and lost end to end both times because its scratch memory faults in on every growth.

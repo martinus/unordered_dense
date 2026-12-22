@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -43,6 +44,29 @@ using pocs = test::pocs_allocator<value_type>;
 template <typename T>
 struct tag_of {
     using type = T;
+};
+
+// An allocator whose conversion from another type's is explicit.
+template <typename T>
+struct explicit_allocator {
+    using value_type = T;
+
+    explicit_allocator() = default;
+    template <typename U>
+    explicit explicit_allocator(explicit_allocator<U> const& /*other*/) noexcept {}
+
+    auto allocate(std::size_t n) -> T* {
+        return std::allocator<T>{}.allocate(n);
+    }
+    void deallocate(T* p, std::size_t n) {
+        std::allocator<T>{}.deallocate(p, n);
+    }
+    friend auto operator==(explicit_allocator const& /*a*/, explicit_allocator const& /*b*/) noexcept -> bool {
+        return true;
+    }
+    friend auto operator!=(explicit_allocator const& /*a*/, explicit_allocator const& /*b*/) noexcept -> bool {
+        return false;
+    }
 };
 
 } // namespace
@@ -341,3 +365,30 @@ static_assert(std::is_nothrow_move_constructible_v<ankerl::unordered_dense::map<
 static_assert(std::is_nothrow_move_assignable_v<ankerl::unordered_dense::map<int, int>>);
 static_assert(std::is_nothrow_move_constructible_v<ankerl::unordered_dense::segmented_map<int, int>>);
 static_assert(std::is_nothrow_move_assignable_v<ankerl::unordered_dense::segmented_map<int, int>>);
+
+TEST_CASE("an_allocator_with_an_explicit_conversion") {
+    auto check = [](auto tag) {
+        using map_type = typename decltype(tag)::type;
+        auto map = map_type();
+        for (int i = 0; i < 200; ++i) {
+            map[i] = i;
+        }
+        auto copy = map;
+        copy = map;
+        auto moved = std::move(copy);
+        copy = std::move(moved);
+        copy.swap(map);
+        auto extended = map_type(std::move(copy), map.get_allocator());
+        extended.rehash(0);
+        test::require_holds(extended, 200);
+        test::require_holds(map, 200);
+        map.replace(typename map_type::value_container_type(extended.values()));
+        test::require_holds(map, 200);
+    };
+    SUBCASE("map") {
+        check(tag_of<map_of<explicit_allocator<value_type>>>{});
+    }
+    SUBCASE("segmented map") {
+        check(tag_of<segmented_map_of<explicit_allocator<value_type>>>{});
+    }
+}

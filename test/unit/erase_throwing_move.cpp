@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -115,4 +116,142 @@ TEST_CASE("erase_survives_a_throwing_move") {
     }
     REQUIRE(map.erase(bomb{0}) == 1U);
     REQUIRE(map.size() == 96U);
+}
+
+namespace {
+
+// The usual class with a user written operator= : it may throw, the copy constructor says that it does not.
+struct throws_when_assigned {
+    int m_value = 0;
+    static inline bool s_armed = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+    throws_when_assigned() = default;
+    explicit throws_when_assigned(int value)
+        : m_value(value) {}
+    throws_when_assigned(throws_when_assigned const&) = default;
+    ~throws_when_assigned() = default;
+    // NOLINTNEXTLINE(bugprone-unhandled-self-assignment,cert-oop54-cpp)
+    auto operator=(throws_when_assigned const& other) -> throws_when_assigned& {
+        if (s_armed) {
+            throw std::runtime_error("assign");
+        }
+        m_value = other.m_value;
+        return *this;
+    }
+};
+
+// As above, and copying can throw as well: there is no way to replace a value that cannot throw.
+struct throws_when_copied {
+    int m_value = 0;
+    static inline bool s_armed = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+    static void check() {
+        if (s_armed) {
+            throw std::runtime_error("copy");
+        }
+    }
+    throws_when_copied() = default;
+    explicit throws_when_copied(int value)
+        : m_value(value) {}
+    throws_when_copied(throws_when_copied const& other)
+        : m_value(other.m_value) {
+        check();
+    }
+    ~throws_when_copied() = default;
+    // NOLINTNEXTLINE(bugprone-unhandled-self-assignment,cert-oop54-cpp)
+    auto operator=(throws_when_copied const& other) -> throws_when_copied& {
+        check();
+        m_value = other.m_value;
+        return *this;
+    }
+};
+
+// Every element is found, holds its own value, and is there once.
+template <typename Map>
+void require_keys_match(Map& map) {
+    for (auto const& entry : map) {
+        auto const it = map.find(entry.first);
+        REQUIRE(it != map.end());
+        REQUIRE(&*it == &entry);
+        REQUIRE(entry.first == std::to_string(entry.second.m_value));
+    }
+}
+
+template <typename Map>
+auto numbered(int first, int last) -> Map {
+    auto map = Map();
+    for (int i = first; i < last; ++i) {
+        map.try_emplace(std::to_string(i), i);
+    }
+    return map;
+}
+
+} // namespace
+
+// The last element moves into the hole by an assignment of the pair, key first. When the value then threw,
+// its key was in the map twice.
+TEST_CASE("erase_does_not_assign_a_value_that_may_throw") {
+    auto check = [](auto map) {
+        throws_when_assigned::s_armed = true;
+        REQUIRE(map.erase("0") == 1);
+        map.erase(map.begin() + 3);
+        throws_when_assigned::s_armed = false;
+        REQUIRE(map.size() == 48);
+        require_keys_match(map);
+    };
+    SUBCASE("map") {
+        check(numbered<ankerl::unordered_dense::map<std::string, throws_when_assigned>>(0, 50));
+    }
+    SUBCASE("segmented map") {
+        check(numbered<ankerl::unordered_dense::segmented_map<std::string, throws_when_assigned>>(0, 50));
+    }
+}
+
+TEST_CASE("erase_of_a_value_that_can_only_throw_leaves_a_usable_map") {
+    using map_type = ankerl::unordered_dense::map<std::string, throws_when_copied>;
+    auto map = numbered<map_type>(0, 50);
+    throws_when_copied::s_armed = true;
+    REQUIRE_THROWS_AS(map.erase("0"), std::runtime_error);
+    throws_when_copied::s_armed = false;
+    REQUIRE(map.empty()); // nothing better is possible
+    REQUIRE(map.find("7") == map.end());
+    map.try_emplace("1", 1);
+    REQUIRE(map.size() == 1);
+    require_keys_match(map);
+
+    // the last element leaves no hole, so there is nothing to throw
+    map = numbered<map_type>(0, 50);
+    throws_when_copied::s_armed = true;
+    REQUIRE(map.erase("49") == 1);
+    throws_when_copied::s_armed = false;
+    REQUIRE(map.size() == 49);
+    require_keys_match(map);
+}
+
+// merge() moves the elements that stay down over the gaps.
+TEST_CASE("merge_with_a_value_whose_assignment_throws") {
+    SUBCASE("the constructor does not") {
+        using map_type = ankerl::unordered_dense::map<std::string, throws_when_assigned>;
+        auto target = numbered<map_type>(20, 40);
+        auto source = numbered<map_type>(0, 60);
+        throws_when_assigned::s_armed = true;
+        target.merge(source);
+        throws_when_assigned::s_armed = false;
+        REQUIRE(target.size() == 60);
+        REQUIRE(source.size() == 20);
+        require_keys_match(target);
+        require_keys_match(source);
+    }
+    SUBCASE("nor can it be avoided") {
+        using map_type = ankerl::unordered_dense::map<std::string, throws_when_copied>;
+        auto target = numbered<map_type>(0, 40);
+        target.reserve(1000);
+        auto source = numbered<map_type>(20, 60);
+        throws_when_copied::s_armed = true;
+        REQUIRE_THROWS_AS(target.merge(source), std::runtime_error);
+        throws_when_copied::s_armed = false;
+        require_keys_match(target);
+        require_keys_match(source);
+        REQUIRE(target.size() == 40);
+    }
 }

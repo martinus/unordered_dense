@@ -4,6 +4,7 @@
 #include <third-party/nanobench.h>
 
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -713,5 +714,97 @@ TEST_CASE_MAP("replace_key_random", uint32_t, uint32_t) {
         auto it = map.find(k);
         REQUIRE(it != map.end());
         REQUIRE(it->second == v);
+    }
+}
+
+namespace {
+
+// Two parts, and an assignment that stops between them. If s_moves_throw, a constructor from another key
+// throws too.
+struct two_part_key {
+    int m_first = 0;
+    int m_second = 0;
+    static inline bool s_assign_throws = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+    two_part_key(int first, int second)
+        : m_first(first)
+        , m_second(second) {}
+    two_part_key(two_part_key const&) = default;
+    ~two_part_key() = default;
+    // NOLINTNEXTLINE(bugprone-unhandled-self-assignment,cert-oop54-cpp)
+    auto operator=(two_part_key const& other) -> two_part_key& {
+        m_first = other.m_first;
+        if (s_assign_throws) {
+            throw std::runtime_error("two_part_key");
+        }
+        m_second = other.m_second;
+        return *this;
+    }
+    auto operator==(two_part_key const& other) const -> bool {
+        return m_first == other.m_first && m_second == other.m_second;
+    }
+};
+
+// Its copy constructor may throw, so the assignment cannot be avoided.
+struct worse_two_part_key : two_part_key {
+    using two_part_key::two_part_key;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    worse_two_part_key(worse_two_part_key const& other) noexcept(false)
+        : two_part_key(other) {}
+    auto operator=(worse_two_part_key const&) -> worse_two_part_key& = default;
+    ~worse_two_part_key() = default;
+};
+
+struct two_part_hash {
+    auto operator()(two_part_key const& key) const noexcept -> std::uint64_t {
+        return static_cast<std::uint64_t>(key.m_first) * 1000U + static_cast<std::uint64_t>(key.m_second);
+    }
+};
+
+template <typename Key>
+auto two_part_map() -> ankerl::unordered_dense::map<Key, int, two_part_hash> {
+    auto map = ankerl::unordered_dense::map<Key, int, two_part_hash>();
+    for (int i = 0; i < 20; ++i) {
+        map.try_emplace(Key(i, i), i);
+    }
+    return map;
+}
+
+} // namespace
+
+// The key was assigned in place. When that stopped half way, the map had a key that its index did not.
+TEST_CASE("replace_key_with_an_assignment_that_throws") {
+    SUBCASE("the constructor does not") {
+        auto map = two_part_map<two_part_key>();
+        auto const key = two_part_key(100, 200);
+        two_part_key::s_assign_throws = true;
+        auto const result = map.replace_key(map.find(two_part_key(3, 3)), key);
+        two_part_key::s_assign_throws = false;
+        REQUIRE(result.second);
+        REQUIRE(map.size() == 20);
+        REQUIRE(map.at(key) == 3);
+        REQUIRE(!map.contains(two_part_key(3, 3)));
+    }
+    SUBCASE("it cannot be avoided") {
+        for (int which : {3, 19}) {
+            auto map = two_part_map<worse_two_part_key>();
+            auto const key = worse_two_part_key(100, 200);
+            two_part_key::s_assign_throws = true;
+            auto threw = false;
+            try {
+                map.replace_key(map.find(worse_two_part_key(which, which)), key);
+            } catch (std::runtime_error const&) {
+                threw = true;
+            }
+            two_part_key::s_assign_throws = false;
+            REQUIRE(threw);
+            for (auto const& entry : map) {
+                REQUIRE(map.find(entry.first) != map.end());
+                REQUIRE(entry.first == worse_two_part_key(entry.second, entry.second));
+            }
+            REQUIRE(!map.contains(key));
+            map.try_emplace(key, 1);
+            REQUIRE(map.at(key) == 1);
+        }
     }
 }

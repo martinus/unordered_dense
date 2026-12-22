@@ -572,9 +572,9 @@
 # integers cannot see it at all, and one with a sanitizer only sees the leak.
 <<<
     void destroy_tail(std::size_t new_size) {
-        if constexpr (!std::is_trivially_destructible_v<T>) {
+        if constexpr (!is_std_allocator || !std::is_trivially_destructible_v<T>) {
             for (auto i = m_size; i != new_size; --i) {
-                operator[](i - 1).~T();
+                destroy(operator[](i - 1));
             }
         }
         m_size = new_size;
@@ -588,11 +588,11 @@
 # the allocator's, a build after a teardown that faults its heap back in (the teardown-order tests).
 <<<
             for (auto i = m_size; i != new_size; --i) {
-                operator[](i - 1).~T();
+                destroy(operator[](i - 1));
             }
 ===
             for (auto i = new_size; i != m_size; ++i) {
-                operator[](i).~T();
+                destroy(operator[](i));
             }
 >>>
 
@@ -620,7 +620,7 @@
 # pop_back drops the element without destroying it
 <<<
     void pop_back() {
-        back().~T();
+        destroy(back());
         --m_size;
     }
 ===
