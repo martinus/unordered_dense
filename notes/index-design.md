@@ -161,6 +161,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [`replace()` + `extract()` as the way to unique a vector, and the duplicate rate that turns it over](#replace--extract-as-the-way-to-unique-a-vector-and-the-duplicate-rate-that-turns-it-over) · 2026-09-13 · info
   - [Loading a map from its values and its index: an owning load is 3-17x faster than building at 1M-64M entries and a view costs 0.85 ns per entry to check, but the slot check is most of an owning load, so the owning constructor takes `trust` too](#loading-a-map-from-its-values-and-its-index-an-owning-load-is-3-17x-faster-than-building-at-1m-64m-entries-and-a-view-costs-085-ns-per-entry-to-check-but-the-slot-check-is-most-of-an-owning-load-so-the-owning-constructor-takes-trust-too) · 2026-10-02 · kept
   - [`merge()` makes room before it takes an element: 0.98-1.03 of the instructions](#merge-makes-room-before-it-takes-an-element-098-103-of-the-instructions) · 2026-12-22 · kept
+  - [`merge()` hashes the source before it takes anything, if the hash may throw: nothing for a `noexcept` hash, 12-28% more time for one that is not](#merge-hashes-the-source-before-it-takes-anything-if-the-hash-may-throw-nothing-for-a-noexcept-hash-12-28-more-time-for-one-that-is-not) · 2026-12-23 · kept
 - [The hash function](#the-hash-function)
   - [The string hash restructured: independent blocks from 17 to 144 bytes](#the-string-hash-restructured-independent-blocks-from-17-to-144-bytes) · 2026-09-06 · kept
   - [The last structural lever on the hash, taken and found to weigh nothing](#the-last-structural-lever-on-the-hash-taken-and-found-to-weigh-nothing) · 2026-09-07 · rejected
@@ -3202,7 +3203,7 @@ A hash that is this library's own without the `noexcept`, new over old, below 1.
 | string build | 1.00 / 0.99 / 1.01 | 1.000 / 1.000 / 1.000 | 1.00 / 1.00 / 1.01 | 1.000 / 1.000 / 1.000 |
 | string erase and insert | 1.02 / 1.01 / 1.02 | 1.026 / 1.017 / 1.006 | 1.03 / 1.02 / 0.99 | 1.025 / 1.016 / 1.006 |
 
-**What this says and does not say.** The times are from a machine that was not quiet, and a round spreads by 2-10%, so only the clang integer row is clearly above the noise. Not covered: an element whose own move assignment throws while an erase moves it, `replace_key()`, and a `merge()` whose hash throws in the very last step, where the source's index is rebuilt: the source is empty then.
+**What this says and does not say.** The times are from a machine that was not quiet, and a round spreads by 2-10%, so only the clang integer row is clearly above the noise. Not covered: an element whose own move assignment throws while an erase moves it, `replace_key()`, and a `merge()` whose hash throws in the very last step, where the source's index is rebuilt: the source is empty then. **Later (2026-12-23):** that `merge()` loses nothing any more, see [`merge()` hashes the source before it takes anything](#merge-hashes-the-source-before-it-takes-anything-if-the-hash-may-throw-nothing-for-a-noexcept-hash-12-28-more-time-for-one-that-is-not).
 
 **Later (2026-12-22):** the first two are covered. An erase, a `merge()` and `replace_key()` make the new value in the place of the old one instead of assigning it where only the assignment can throw, which is the usual class with a user written `operator=`; where neither is safe, the map is empty after a throw. The same change makes `segmented_vector` construct and destroy through its allocator. Both cost nothing: the score's instructions are 1.0000 on all fifteen workloads under both compilers, and so are building, churning and clearing a `segmented_map` of 20000 entries with `std::allocator`, the pmr and the huge page allocator, `uint64_t` and string keys.
 
@@ -3479,11 +3480,12 @@ What this says and does not say:
 
 The bulk paths `replace()`, `merge()`, `insert(first, last)` and `visit()`, and the lookahead rings and cache gates inside them. A ring pays only once its index is out of cache, and where that happens depends on the rest of the loop and on the caller's duplicate rate, so each gate is fitted on its own loop and swept across sizes. Sizing a table from a range it has not seen is a guess about caller data and was declined even at 2x.
 
-**Where it stands** (as of 2026-10-02)
+**Where it stands** (as of 2026-12-23)
 
 - `replace()`'s ring is gated on `index_bytes > 256 KiB` (`pipeline_min_index_bytes`): geomean 0.9081 over 28 cells, worst cell 1.163. Its payoff depends on the duplicate rate (1.5x with none, 16% slower with a quarter, at 352 KiB). See [`replace()`'s gate was re-measured on a fixed harness and kept](#replaces-gate-was-re-measured-on-a-fixed-harness-and-kept-and-the-harness-is-the-finding).
 - `replace()`'s loops hold iterator cursors and ask `size()` rather than hold `last` (a fourth live value cost 3.5% cycles). See [`replace()`'s two loops walk with cursors too](#replaces-two-loops-walk-with-cursors-too-and-one-cursor-too-many-is-slower-than-none).
 - `merge()` compacts the source and rebuilds its index once: 1.8x to 2.4x over a caller's `try_emplace` + `erase` loop, 5 to 8% behind only for a small table at 90% overlap. Gate `merge_min_index_bytes` = 1 MiB; `reserve(size() + source.size())` declined. See [`merge()`, and why it is not the loop the caller would write](#merge-and-why-it-is-not-the-loop-the-caller-would-write).
+- `merge()` with a hash that is not `noexcept` hashes the whole source before it takes anything, so that a throw loses nothing: kept, 12-28% more time there, nothing for a `noexcept` hash ([`merge()` hashes the source before it takes anything](#merge-hashes-the-source-before-it-takes-anything-if-the-hash-may-throw-nothing-for-a-noexcept-hash-12-28-more-time-for-one-that-is-not)).
 - Range insert sizing (#248) declined at 2x: every version is a heuristic about caller data. See [`insert(first, last)` sizing the table from the range](#insertfirst-last-sizing-the-table-from-the-range-built-measured-declined).
 - The range insert and bulk visit rings have no gate (#247). See [The other two pipelines do not want the cache gate](#the-other-two-pipelines-do-not-want-the-cache-gate-and-the-gates-own-footprint-model-was-wrong).
 - Chunk when an element has two dependent accesses, stream when it has one: `visit()` chunks, the rehash streams. See [Chunks or a sliding ring](#chunks-or-a-sliding-ring-the-rehash-and-the-bulk-visit-want-opposite-answers-and-the-reason-generalises).
@@ -3890,6 +3892,23 @@ A failed allocation lost the element being moved: `place_element_at` appends the
 | string, clang / gcc | 0.997 / 1.026 | 0.983 / 1.011 |
 
 `replace()`, whose second half became a function of its own in the same change, reads 1.000 in all eight cells. Times were not taken.
+
+### `merge()` hashes the source before it takes anything, if the hash may throw: nothing for a `noexcept` hash, 12-28% more time for one that is not
+
+*2026-12-23 · no issue · kept · Ryzen 9 7950X, clang 22 and gcc 16, a throwaway harness (one header per binary, pinned to core 2, median of 5), `perf stat`*
+
+`merge()` rebuilds the source's index once at the end, and a hash that threw there left the source empty, in 5.5.0 and before. The elements that stay behind were lost, although `doc/usage.md` says the source keeps what was not taken. The same happened after any earlier throw if the hash went on throwing. Now, only where the source's hash is not `noexcept`: all of the source is hashed into a vector before anything is taken, and the rebuild places from it and does not ask the hash.
+
+New over old, below 1.00 is faster. Two maps of n elements, the first half of the source in the target as well, so that no element has to be compacted, time of the `merge()` only, instructions with the copies of both maps that each round starts from:
+
+| hash | n | clang time | clang instructions | gcc time | gcc instructions |
+|---|---|---|---|---|---|
+| `noexcept`, `uint64_t` | 1000 / 200000 | 0.95 / 0.99 | 1.000 / 1.000 | 1.01 / 1.00 | 1.000 / 1.000 |
+| `noexcept`, string | 1000 / 200000 | 0.99 / 1.02 | 1.000 / 1.000 | 1.00 / 1.00 | 1.000 / 1.000 |
+| may throw, `uint64_t` | 1000 / 200000 | 1.18 / 1.24 | 1.125 / 1.086 | 1.16 / 1.25 | 1.120 / 1.077 |
+| may throw, string | 1000 / 200000 | 1.22 / 1.12 | 1.026 / 1.022 | 1.28 / 1.12 | 1.033 / 1.024 |
+
+**What this says and does not say.** An element that stays is hashed as often as before, one that is taken once more, and the vector is 8 bytes per element of the source for the time of the call. The rebuild from the vector does not prefetch, which was not tried. Still lost: the one element whose own move throws, and everything in `replace()`, which has dropped the old content before it hashes the new one.
 
 ## The hash function
 

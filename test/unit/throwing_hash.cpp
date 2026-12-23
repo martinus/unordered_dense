@@ -16,9 +16,16 @@ namespace {
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int g_calls_until_throw = -1;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+bool g_keeps_throwing = false;
 
 void count_down_and_throw() {
-    if (g_calls_until_throw >= 0 && 0 == g_calls_until_throw--) {
+    if (g_calls_until_throw > 0) {
+        --g_calls_until_throw;
+    } else if (g_calls_until_throw == 0) {
+        if (!g_keeps_throwing) {
+            g_calls_until_throw = -1;
+        }
         throw std::runtime_error("throwing_hash");
     }
 }
@@ -215,33 +222,59 @@ TEST_CASE("throwing_hash_reserve_and_rehash") {
     });
 }
 
-TEST_CASE("throwing_hash_merge") {
+namespace {
+
+// What is in neither map afterwards is lost: the source keeps everything that was not taken yet, also
+// when the hash goes on throwing.
+template <typename Target, typename Source>
+void merge_throwing_at_every_call(bool keeps_throwing) {
     auto throws = 0;
     for (int call = 0;; ++call) {
         REQUIRE(call < 5000);
-        auto target = filled_strings<hash_map>(0, 40);
-        auto source = filled_strings<hash_map>(20, 120);
+        auto target = filled_strings<Target>(0, 40);
+        // the keys [20, 120), those that stay behind in between those that are taken
+        auto source = Source();
+        for (int i = 0; i < 100; ++i) {
+            auto const k = 20 + i * 37 % 100;
+            source.try_emplace(throwing_hash_key(k), k);
+        }
         auto threw = false;
         g_calls_until_throw = call;
+        g_keeps_throwing = keeps_throwing;
         try {
             target.merge(source);
         } catch (std::runtime_error const&) {
             threw = true;
         }
         g_calls_until_throw = -1;
+        g_keeps_throwing = false;
         CAPTURE(call);
         require_usable_map(target);
         require_usable_map(source);
         REQUIRE(target.size() >= 40);
+        REQUIRE(target.size() + source.size() == 140);
         if (!threw) {
             REQUIRE(target.size() == 120);
             REQUIRE(source.size() == 20);
             break;
         }
         ++throws;
-        // The source's index is rebuilt at the end, and when that throws the source is empty. Everything
-        // that was not in the target yet has moved by then.
-        REQUIRE((target.size() == 120 || target.size() + source.size() == 140));
     }
     REQUIRE(throws > 0);
+}
+
+} // namespace
+
+TEST_CASE("throwing_hash_merge") {
+    using nothrow_map = ankerl::unordered_dense::map<std::string, int>;
+    for (bool const keeps_throwing : {false, true}) {
+        CAPTURE(keeps_throwing);
+        merge_throwing_at_every_call<hash_map, hash_map>(keeps_throwing);
+        merge_throwing_at_every_call<crowded_map, crowded_map>(keeps_throwing);
+        merge_throwing_at_every_call<hash_map, crowded_map>(keeps_throwing);
+        merge_throwing_at_every_call<hash_segmented_map, hash_segmented_map>(keeps_throwing);
+        // only one of the two hashes throws
+        merge_throwing_at_every_call<hash_map, nothrow_map>(keeps_throwing);
+        merge_throwing_at_every_call<nothrow_map, hash_map>(keeps_throwing);
+    }
 }

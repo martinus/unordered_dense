@@ -3793,6 +3793,22 @@ private:
         place_element_at(word, counter, home_idx, std::forward<V>(value));
     }
 
+    // The hashes of all values, for merge() to rebuild the source's index with once it has taken elements
+    // out. A hash that may throw has to be asked before that. One that does not is asked in the rebuild.
+    [[nodiscard]] auto hashes_for_reindex() const {
+        if constexpr (hash_is_nothrow()) {
+            return hash_later{};
+        } else {
+            using hash_alloc = typename std::allocator_traits<allocator_type>::template rebind_alloc<std::uint64_t>;
+            auto hashes = std::vector<std::uint64_t, hash_alloc>(hash_alloc(m_values.get_allocator()));
+            hashes.reserve(m_values.size());
+            for (auto const& value : m_values) {
+                hashes.push_back(mixed_hash(get_key(value)));
+            }
+            return hashes;
+        }
+    }
+
     // Closes the gaps a merge left behind, on the table it took them out of: compacts everything
     // from `from` on down onto `keep`, drops the tail that is now moved-from, and rebuilds the index
     // once over what is left. Called on the *source*, which is why it pairs with
@@ -3802,7 +3818,8 @@ private:
     // try_emplace here, erase(it) there -- repairs the index once per element taken, and each repair
     // is a second hash of the key leaving plus a third of the element the backfill drags into its
     // place. Over a source that mostly does not overlap, that is most of the work.
-    void drop_tail_and_reindex(std::size_t keep) {
+    template <typename Hashes>
+    void drop_tail_and_reindex(std::size_t keep, [[maybe_unused]] Hashes const& hashes) {
         auto const n = m_values.size();
         if (keep == n) {
             // nothing was taken, so the index still describes the values exactly
@@ -3815,25 +3832,34 @@ private:
         for (auto k = n; k > keep; --k) {
             m_values.pop_back();
         }
-        fill_or_reset([&] { // the hash may throw, and the index it had names values that are gone
-            clear_buckets();
+        clear_buckets();
+        if constexpr (hash_is_nothrow()) {
             fill_buckets_from_values();
-        });
+        } else {
+            // not asking the hash: the index it had names values that are gone
+            for (auto i = std::size_t{}; i < keep; ++i) {
+                place_group(hashes[i], static_cast<value_idx_type>(i));
+            }
+        }
     }
 
     // As above for the path that has gaps to close first. Kept apart from it because the walk's
     // normal exit has none by construction, and folding the two would inline a compaction loop that
     // can never run into the merge's hot path.
-    void compact_and_reindex(std::size_t keep, std::size_t from) {
+    template <typename Hashes>
+    void compact_and_reindex(std::size_t keep, std::size_t from, Hashes& hashes) {
         fill_or_reset([&] {
             auto const n = m_values.size();
             for (auto i = from; i < n; ++i, ++keep) {
                 if (keep != i) {
                     replace_value(m_values[keep], std::move(m_values[i]));
+                    if constexpr (!hash_is_nothrow()) {
+                        hashes[keep] = hashes[i];
+                    }
                 }
             }
         });
-        drop_tail_and_reindex(keep);
+        drop_tail_and_reindex(keep, hashes);
     }
 
     // The engine behind merge(). One pass over the source's values, taking every element whose key
@@ -3865,6 +3891,7 @@ private:
             // for. do_erase_key owns its own emptiness check for the same reason.
             return;
         }
+        [[maybe_unused]] auto src_hashes = source.hashes_for_reindex();
         allocate_buckets_if_none();
         auto& src_values = source.m_values;
         auto const n = src_values.size();
@@ -3960,6 +3987,10 @@ private:
                     move_home(r.group_idx, r.lane, mh);
                     // as with the placement below: a move that throws leaves a value to drop
                     auto const has_moved = write != read;
+                    if constexpr (!Source::hash_is_nothrow()) {
+                        src_hashes[static_cast<std::size_t>(write - first)] =
+                            src_hashes[static_cast<std::size_t>(read - first)];
+                    }
                     if constexpr (!replace_value_is_nothrow) {
                         ++read;
                     }
@@ -4007,13 +4038,14 @@ private:
                 // the source is a container the caller still owns and did not hand over. Putting it
                 // back together is what keeps the throw at the basic guarantee instead of leaving a
                 // map whose next lookup reads an index into elements that have gone.
-                source.compact_and_reindex(static_cast<std::size_t>(write - first), static_cast<std::size_t>(read - first));
+                source.compact_and_reindex(
+                    static_cast<std::size_t>(write - first), static_cast<std::size_t>(read - first), src_hashes);
                 throw;
             }
         } else {
             walk_either();
         }
-        source.drop_tail_and_reindex(static_cast<std::size_t>(write - first));
+        source.drop_tail_and_reindex(static_cast<std::size_t>(write - first), src_hashes);
     }
 
     template <typename K, typename... Args>

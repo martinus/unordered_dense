@@ -674,3 +674,27 @@
     segmented_vector(segmented_vector&& other, Allocator alloc) noexcept(allocators_always_equal)
         : m_blocks(vec_alloc(alloc)) {
 >>>
+
+# merge() does not move the hash of an element that stays behind along with the element, so the
+# source's index is rebuilt with another element's hash. Only a hash that is not noexcept has them.
+<<<
+                    if constexpr (!Source::hash_is_nothrow()) {
+===
+                    if constexpr (false) {
+>>>
+
+# the same in the compaction after a throw
+<<<
+                    if constexpr (!hash_is_nothrow()) {
+                        hashes[keep] = hashes[i];
+===
+                    if constexpr (false) {
+                        hashes[keep] = hashes[i];
+>>>
+
+# merge() asks the hash again to rebuild the source's index, when elements are already gone
+<<<
+                place_group(hashes[i], static_cast<value_idx_type>(i));
+===
+                place_group(mixed_hash(get_key(m_values[i])), static_cast<value_idx_type>(i));
+>>>
