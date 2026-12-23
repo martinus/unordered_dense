@@ -146,7 +146,9 @@ the same number for `bucket_type::group` and `/ 16 * 152` for `group_big`.
 are still stable and the values still grow smoothly, which is what `segmented_map` is for. What
 changed is that growing the index now allocates the new one beside the old, so a
 `segmented_map<uint64_t, uint64_t>` reaching 100 million entries has a transient of about 1.1 GB
-that 4.x did not have. `reserve()` up front removes it.
+that 4.x did not have. `reserve()` up front removes it. After 5.5.0 that is allocated and no longer
+resident memory: the old index is given back before the new one is written, unless the hash is not
+`noexcept` or the allocator keeps what it gets back.
 
 ## Checking which version you compiled against
 

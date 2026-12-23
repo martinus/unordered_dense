@@ -674,3 +674,30 @@
     segmented_vector(segmented_vector&& other, Allocator alloc) noexcept(allocators_always_equal)
         : m_blocks(vec_alloc(alloc)) {
 >>>
+
+# the old index is given back before the new one is allocated (#182): a failure leaves values without one
+<<<
+        auto p = traits::allocate(alloc(), num_groups);
+        old.clear();
+===
+        old.clear();
+        auto p = traits::allocate(alloc(), num_groups);
+>>>
+
+# the new index is written while the old one is still there, so that both are resident
+<<<
+        old.clear();
+        std::uninitialized_value_construct_n(std::addressof(*p), num_groups);
+===
+        std::uninitialized_value_construct_n(std::addressof(*p), num_groups);
+        old.clear();
+>>>
+
+# a custom index container that derives from the library's own does not get its resize() called
+<<<
+            if constexpr (std::is_same_v<bucket_container_type,
+                                         detail::group_storage<Bucket, typename value_container_type::allocator_type>>) {
+===
+            if constexpr (std::is_base_of_v<detail::group_storage<Bucket, typename value_container_type::allocator_type>,
+                                            bucket_container_type>) {
+>>>
