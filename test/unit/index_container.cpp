@@ -234,6 +234,31 @@ public:
     using index_container = ic_vector_index<Bucket>;
 };
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+int g_ic_resizes = 0;
+
+// The library's own index container with a resize() that counts.
+template <typename Bucket, typename Alloc>
+class ic_derived_index : public ud::detail::group_storage<Bucket, Alloc> {
+    using base = ud::detail::group_storage<Bucket, Alloc>;
+
+public:
+    using base::base;
+
+    void resize(std::size_t num_groups) {
+        ++g_ic_resizes;
+        base::resize(num_groups);
+    }
+};
+
+template <typename T>
+class ic_derived_values : public std::vector<T> {
+public:
+    using std::vector<T>::vector;
+    template <typename Bucket>
+    using index_container = ic_derived_index<Bucket, std::allocator<T>>;
+};
+
 using ic_pair = std::pair<std::uint64_t, std::uint64_t>;
 
 template <typename Bucket>
@@ -347,6 +372,20 @@ TEST_CASE_TEMPLATE("index_container_table_inside_a_blob", Bucket, ud::bucket_typ
     ic_require_same(*t2, source, n);
     REQUIRE(t2->verify(ud::verify_level::full));
     static_assert(std::is_trivially_destructible_v<table_t>);
+}
+
+// The table must not go past the derived container to what it inherits.
+TEST_CASE("index_container_derived_from_the_librarys_own") {
+    auto map = ud::
+        map<std::uint64_t, std::uint64_t, ud::hash<std::uint64_t>, std::equal_to<std::uint64_t>, ic_derived_values<ic_pair>>();
+    g_ic_resizes = 0;
+    for (std::size_t i = 0; i < 1000; ++i) {
+        map.try_emplace(ic_key(i), i);
+    }
+    // 64 slots to begin with, and 2048 for a thousand elements
+    REQUIRE(map.bucket_count() == 2048);
+    REQUIRE(g_ic_resizes == 6);
+    REQUIRE(map.verify(ud::verify_level::full));
 }
 
 TEST_CASE_TEMPLATE("index_container_owning_forwards_to_vector", Bucket, ud::bucket_type::group, ud::bucket_type::group_big) {

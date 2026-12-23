@@ -3,9 +3,13 @@
 #include <app/bombing_allocator.h>
 #include <app/doctest.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -17,7 +21,7 @@
 // for: do_find returns early only while m_values is empty, so a non-empty table with no buckets
 // probed a container of length zero and crashed.
 //
-// Each of them now builds the new array beside the old one, so a failure leaves the table exactly
+// Each of them now allocates the new array beside the old one, so a failure leaves the table exactly
 // as it was.
 namespace {
 
@@ -267,6 +271,109 @@ TEST_CASE("the_segmented_map_survives_the_same_failures") {
 }
 
 #endif
+
+namespace {
+
+// What index_order_allocator saw when an index array was given back after a newer one was made.
+struct index_order {
+    unsigned char const* newest = nullptr;
+    std::size_t newest_size = 0;
+    int released_before_write = 0;
+    int released_after_write = 0;
+};
+
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+index_order g_index_order;
+
+// Fills an index array with a pattern when it hands it out, and looks whether the newest one still
+// has it when an older one comes back. A stand-in for the resident set: pages that were not written
+// are not resident.
+template <typename T>
+struct index_order_allocator {
+    using value_type = T;
+    static constexpr auto pattern = static_cast<unsigned char>(0xa5);
+    static constexpr bool is_index =
+        std::is_same_v<T, ankerl::unordered_dense::detail::group_block<ankerl::unordered_dense::bucket_type::group>>;
+
+    index_order_allocator() = default;
+    template <typename U>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    index_order_allocator(index_order_allocator<U> const& /*unused*/) noexcept {}
+
+    auto allocate(std::size_t n) -> T* {
+        auto* p = std::allocator<T>{}.allocate(n);
+        if constexpr (is_index) {
+            std::memset(static_cast<void*>(p), pattern, n * sizeof(T));
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+            g_index_order.newest = reinterpret_cast<unsigned char const*>(p);
+            g_index_order.newest_size = n * sizeof(T);
+        }
+        return p;
+    }
+
+    void deallocate(T* p, std::size_t n) {
+        if constexpr (is_index) {
+            auto& order = g_index_order;
+            if (static_cast<void const*>(p) == order.newest) {
+                order.newest = nullptr;
+            } else if (order.newest != nullptr) {
+                auto const untouched = std::all_of(order.newest, order.newest + order.newest_size, [](unsigned char c) {
+                    return c == pattern;
+                });
+                ++(untouched ? order.released_before_write : order.released_after_write);
+            }
+        }
+        std::allocator<T>{}.deallocate(p, n);
+    }
+
+    friend auto operator==(index_order_allocator /*unused*/, index_order_allocator /*unused*/) noexcept -> bool {
+        return true;
+    }
+    friend auto operator!=(index_order_allocator /*unused*/, index_order_allocator /*unused*/) noexcept -> bool {
+        return false;
+    }
+};
+
+struct hash_that_may_throw {
+    auto operator()(int x) const noexcept(false) -> std::uint64_t {
+        return ankerl::unordered_dense::hash<int>{}(x);
+    }
+};
+
+// Each way to a new index array, on a table that has one.
+template <typename Map>
+void replace_index_arrays() {
+    g_index_order = {};
+    auto map = filled<Map>(3000); // grows on insert
+    map.reserve(20000);
+    map.rehash(0); // shrinks
+    require_consistent(map, 4000);
+    auto values = std::move(map).extract();
+    for (int i = 3000; i < 4000; ++i) {
+        values.emplace_back(i, i);
+    }
+    map.replace(std::move(values));
+    require_consistent(map, 5000);
+}
+
+} // namespace
+
+// A hash that may throw needs the old index until the new one is complete.
+TEST_CASE("the_old_index_goes_before_the_new_one_is_written") {
+    using alloc_t = index_order_allocator<pair_t>;
+    using maybe_throwing_map = ankerl::unordered_dense::map<int, int, hash_that_may_throw, std::equal_to<int>, alloc_t>;
+
+    replace_index_arrays<map_of<alloc_t>>();
+    REQUIRE(g_index_order.released_before_write > 5);
+    REQUIRE(g_index_order.released_after_write == 0);
+
+    replace_index_arrays<segmented_map_of<alloc_t>>();
+    REQUIRE(g_index_order.released_before_write > 5);
+    REQUIRE(g_index_order.released_after_write == 0);
+
+    replace_index_arrays<maybe_throwing_map>();
+    REQUIRE(g_index_order.released_after_write > 5);
+}
 
 // rehash() emptied the index and then shrank the values.
 TEST_CASE("rehash_with_values_that_cannot_shrink_leaves_the_table_alone") {

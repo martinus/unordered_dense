@@ -1798,15 +1798,9 @@ private:
         m_ptr = std::exchange(other.m_ptr, empty_pointer());
         m_size = std::exchange(other.m_size, 0);
     }
-    // n groups, value initialized (an empty index), or a copy of `from` if it is given.
-    [[nodiscard]] auto make(std::size_t n, block const* from) -> pointer {
+    [[nodiscard]] auto make_copy(std::size_t n, block const* from) -> pointer {
         auto p = traits::allocate(alloc(), n);
-        auto* raw = std::addressof(*p);
-        if (from != nullptr) {
-            std::uninitialized_copy_n(from, n, raw);
-        } else {
-            std::uninitialized_value_construct_n(raw, n);
-        }
+        std::uninitialized_copy_n(from, n, std::addressof(*p));
         return p;
     }
     void adopt(pointer p, std::size_t n) noexcept {
@@ -1888,18 +1882,28 @@ public:
     }
     // Replaces the array with num_groups empty groups.
     void resize(std::size_t num_groups) {
-        adopt(make(num_groups, nullptr), num_groups);
+        resize_and_release(num_groups, *this);
+    }
+    // resize() for the array that takes over from old's. In this order: nothing can throw any more once
+    // old's array is gone, and it is gone before a page of the new one is written, so that the two are
+    // not resident at the same time.
+    void resize_and_release(std::size_t num_groups, group_storage& old) {
+        static_assert(std::is_nothrow_default_constructible_v<block>, "old's array is already gone when these are made");
+        auto p = traits::allocate(alloc(), num_groups);
+        old.clear();
+        std::uninitialized_value_construct_n(std::addressof(*p), num_groups);
+        adopt(p, num_groups);
     }
     void assign(group_storage const& other) {
         if (other.m_size == 0) {
             clear();
         } else {
-            adopt(make(other.m_size, other.data()), other.m_size);
+            adopt(make_copy(other.m_size, other.data()), other.m_size);
         }
     }
     // Replaces the array with a copy of n blocks from outside, for trust::unchecked.
     void assign_unchecked(block const* from, std::size_t n) {
-        adopt(make(n, from), n);
+        adopt(make_copy(n, from), n);
     }
     // Replaces the array with a copy of n blocks from outside, running check_index_block() in the
     // same loop as the copy, with a bit per value so that no value is pointed at twice (#299).
@@ -3111,13 +3115,18 @@ private:
     void allocate_buckets_from_shift(std::uint8_t shifts, typename bucket_container_type::allocator_type const& alloc) {
         auto const num_groups = calc_num_groups(shifts);
         {
-            // Built beside the old array rather than over it, so that a failure here leaves the
-            // table exactly as it was. Callers used to give the old array back first, which made
-            // this the only allocation alive -- and made a failure leave them holding values with
-            // no buckets to find them by, which is not a state anything can recover from without
-            // allocating again.
+            // Allocated beside the old array rather than after it, so that a failure here leaves the
+            // table exactly as it was. Callers used to give the old array back first, and a failure
+            // then left them holding values with no buckets to find them by, which is not a state
+            // anything can recover from without allocating again (#182).
             auto fresh = bucket_container_type(alloc);
-            fresh.resize(num_groups);
+            // Exactly the library's own: a custom one (#303) may derive from it and replace resize().
+            if constexpr (std::is_same_v<bucket_container_type,
+                                         detail::group_storage<Bucket, typename value_container_type::allocator_type>>) {
+                fresh.resize_and_release(num_groups, m_buckets);
+            } else {
+                fresh.resize(num_groups);
+            }
             m_buckets.take(fresh);
         }
         // The groups come back zeroed, which is an empty index: every slot free, every counter at
