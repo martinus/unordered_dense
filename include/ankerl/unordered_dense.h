@@ -2627,22 +2627,25 @@ private:
     // is what the loop tests at delta zero, so a mutation survivor on it is expected. The counter
     // beside it is not: turning that `== 0` into `== 1` makes a key that overflowed its home group
     // with exactly one same-class neighbour unfindable, and a steered test covers it.
-    template <typename K>
+    //
+    // The bulk visit passes `As`, what its key has to become: only the walk pays for the conversion.
+    template <typename As = void, typename K>
     ANKERL_UNORDERED_DENSE_FORCEINLINE auto
     probe_after_home(K const& key, std::uint32_t word, unsigned counter, Bucket const& home, value_idx_type home_idx) const
         -> probe_result {
         if (home.m_overflows[counter] == 0 || m_group_mask == 0) {
             return {0, 0, 0, false};
         }
+        using key_t = std::conditional_t<std::is_void_v<As>, K, As>;
         value_idx_type delta = 0;
         auto const next = next_group(home_idx, delta);
         if constexpr (detail::key_compare_is_call_v<Key>) {
-            return probe_past_home(key, word, counter, next, delta);
+            return probe_past_home<key_t>(key, word, counter, next, delta);
         } else {
             // A compare that needs no frame needs no call either: the same choice probe() makes for
             // such a key, and the reason the bulk path must not simply always take the out-of-line
             // one.
-            return probe_from(key, word, counter, next, delta);
+            return probe_from<key_t>(key, word, counter, next, delta);
         }
     }
 
@@ -4144,12 +4147,23 @@ private:
         }
     }
 
+    // What a key passed as K has to be for the hash and the equality: only transparent ones take another type as it
+    // is, for others it becomes a key_type first, as in a call of find(). A hasher that is a template would take
+    // it too, and hash 1 not as it hashes 1.0. Implicit conversions only, and what has none is left as it is. From a
+    // const, so that a lookup takes nothing out of what the caller passed, an rvalue included.
+    template <typename K>
+    using lookup_key_t = std::conditional_t<!is_transparent_v<Hash, KeyEqual> &&
+                                                std::is_convertible_v<std::remove_reference_t<K> const&, key_type const&>,
+                                            key_type,
+                                            detail::remove_cvref_t<K>>;
+
     // The engine behind visit(); see the comment there for what the three passes are for.
     // f by value, the way the standard algorithms take a callable: it is invoked once per key that
     // is found, so it cannot be forwarded -- forwarding it would move from the same object on every
     // hit. The public overloads move into this parameter.
     template <typename FwdIt, typename F>
     auto do_visit(FwdIt first, FwdIt last, F f) -> std::size_t {
+        using lookup_key = lookup_key_t<decltype(*first)>;
         // Not needed for the sentinel (#329), but one test per batch saves hashing the whole range.
         if (ANKERL_UNORDERED_DENSE_UNLIKELY(empty())) {
             return 0;
@@ -4168,7 +4182,8 @@ private:
             auto n = std::size_t{0};
             auto it = first;
             for (; n < bulk && it != last; ++n, ++it) {
-                auto const mh = mixed_hash(*it);
+                auto&& key = *it;
+                auto const mh = mixed_hash<lookup_key>(std::as_const(key));
                 word[n] = fingerprint_word(mh);
                 home[n] = group_idx_from_hash(mh);
                 block[n] = groups + std::size_t{home[n]};
@@ -4178,6 +4193,7 @@ private:
                 lanes[i] = match_fingerprint(*block[i], word[i]);
             }
             for (auto i = std::size_t{}; i < n; ++i, ++first) {
+                auto&& key = *first;
                 auto const& group = *block[i];
                 // The element, once it is known: converging on a pointer rather than a found-flag
                 // keeps the call to f in one place instead of one per way of arriving at it.
@@ -4186,7 +4202,7 @@ private:
                 while (remaining != 0) {
                     auto const lane = first_lane(remaining);
                     auto const value_idx = group.m_index[lane];
-                    if (m_equal(*first, get_key(m_values[value_idx]))) {
+                    if (m_equal(static_cast<lookup_key const&>(std::as_const(key)), get_key(m_values[value_idx]))) {
                         element = std::addressof(m_values[value_idx]);
                         break;
                     }
@@ -4195,7 +4211,7 @@ private:
                 if (element == nullptr) {
                     // Not at home. About 5% of keys get here and none of their work was pipelined,
                     // which is what keeps the common path straight.
-                    auto const r = probe_after_home(*first, word[i], word[i] & 7U, group, home[i]);
+                    auto const r = probe_after_home<lookup_key>(key, word[i], word[i] & 7U, group, home[i]);
                     if (r.found) {
                         element = std::addressof(m_values[r.value_idx]);
                     }
@@ -4963,6 +4979,17 @@ public:
     // efficient than removing the old key and inserting the new key because it avoids repositioning the last element.
     template <typename K>
     auto replace_key(iterator it, K&& new_key) -> std::pair<iterator, bool> {
+        if constexpr (std::is_same_v<lookup_key_t<K>, detail::remove_cvref_t<K>>) {
+            return do_replace_key(it, std::forward<K>(new_key));
+        } else {
+            key_type key = std::as_const(new_key);
+            return do_replace_key(it, std::move(key));
+        }
+    }
+
+private:
+    template <typename K>
+    auto do_replace_key(iterator it, K&& new_key) -> std::pair<iterator, bool> {
         auto const new_key_hash = mixed_hash(new_key);
 
         // first, check if new_key already exists and return if so
@@ -5006,6 +5033,7 @@ public:
         return {it, true};
     }
 
+public:
     // What do_erase needs of the element an iterator points at: its index, the mixed hash of its
     // key, and the slot pointing at it, which is searched from the hash.
     struct located {
