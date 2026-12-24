@@ -7,6 +7,9 @@ way. This page is about the rest: the hash, the API a vector of values makes pos
 shapes `ankerl::unordered_dense::map` and `set` can be asked to take. The index itself is in
 [Design](design.md).
 
+One difference shows only with plugins: an empty container points at a static object of the library or executable that made
+it, so it must not be used any more once that library is unloaded with `dlclose()`, not even for a `find()`.
+
 - [Hash](#hash)
   - [Simple Hash](#simple-hash)
   - [High Quality Hash](#high-quality-hash)
@@ -568,6 +571,9 @@ types.
 ## Custom Container Types
 
 `unordered_dense` accepts a custom allocator, but you can also specify a custom container for that template argument. That way it is possible to replace the internally used `std::vector` with e.g. `std::deque` or any other container like `boost::interprocess::vector`. This supports fancy pointers (e.g. [offset_ptr](https://www.boost.org/doc/libs/1_80_0/doc/html/interprocess/offset_ptr.html)), so the container can be used with e.g. shared memory provided by `boost::interprocess`.
+
+A `set<bool>` keeps its elements in a `std::vector<bool>`, which has no `bool` to hand out a reference to: `erase()`,
+`extract(key)`, `merge()` and `visit()` do not compile. `segmented_set<bool>` and `realloc_set<bool>` have all of them.
 
 ## `segmented_map` and `segmented_set`
 
