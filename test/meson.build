@@ -113,6 +113,9 @@ test_sources = [
     'unit/transparent.cpp',
     'unit/try_emplace.cpp',
     'unit/tuple_hash.cpp',
+    'unit/type_matrix_generic.cpp',
+    'unit/type_matrix_lookup.cpp',
+    'unit/type_matrix_ownership.cpp',
     'unit/unique_ptr.cpp',
     'unit/unordered_set.cpp',
     'unit/vectorofmaps.cpp',
@@ -171,6 +174,8 @@ if compiler.get_id() == 'msvc'
         '/wd4189', # fmt: 'zero': local variable is initialized but not referenced, fixed in https://github.com/fmtlib/fmt/issues/2891
         '/wd4251', # 'fmt::v8::ostream::file_': class 'fmt::v8::file' needs to have dll-interface to be used by clients of class 'fmt::v8::ostream'
         language: 'cpp')
+    # unit/type_matrix_generic.cpp has more functions than an object file has room for otherwise (C1128)
+    cpp_args += ['/bigobj']
 endif
 
 # for include-what-you-use
