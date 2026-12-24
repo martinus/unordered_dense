@@ -5121,13 +5121,22 @@ public:
         return tmp;
     }
 
-    template <class K, class H = Hash, class KE = KeyEqual, std::enable_if_t<is_transparent_v<H, KE>, bool> = true>
+    // What converts to an iterator is one and not a key, as in std.
+    template <
+        class K,
+        class H = Hash,
+        class KE = KeyEqual,
+        std::enable_if_t<is_transparent_v<H, KE> && is_neither_convertible_v<K&&, iterator, const_iterator>, bool> = true>
     auto erase(K&& key) -> std::size_t {
         return do_erase_key(std::forward<K>(key), [](value_type const& /*unused*/) noexcept -> void {
         });
     }
 
-    template <class K, class H = Hash, class KE = KeyEqual, std::enable_if_t<is_transparent_v<H, KE>, bool> = true>
+    template <
+        class K,
+        class H = Hash,
+        class KE = KeyEqual,
+        std::enable_if_t<is_transparent_v<H, KE> && is_neither_convertible_v<K&&, iterator, const_iterator>, bool> = true>
     auto extract(K&& key) -> std::optional<value_type> {
         auto tmp = std::optional<value_type>{};
         do_erase_key(std::forward<K>(key), [&tmp](value_type&& val) -> void {

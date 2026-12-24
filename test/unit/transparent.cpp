@@ -519,3 +519,50 @@ TEST_CASE_SET("transparent_set_emplace_returns_what_was_already_there", std::str
     REQUIRE(again.first == fresh.first);
     REQUIRE(set.size() == 101U);
 }
+
+namespace {
+
+template <typename Iterator>
+struct converts_to {
+    Iterator it;
+
+    operator Iterator() const { // NOLINT(google-explicit-constructor)
+        return it;
+    }
+};
+
+// One element each, with both kinds of iterator, out of a container of "a" to "e".
+template <typename Container>
+void erase_and_extract_at(Container container) {
+    using iterator = typename Container::iterator;
+    using const_iterator = typename Container::const_iterator;
+
+    container.erase(converts_to<iterator>{container.find("a"sv)});
+    REQUIRE(container.count("a"sv) == 0);
+    container.erase(converts_to<const_iterator>{container.find("b"sv)});
+    REQUIRE(container.count("b"sv) == 0);
+    static_cast<void>(container.extract(converts_to<iterator>{container.find("c"sv)}));
+    REQUIRE(container.count("c"sv) == 0);
+    static_cast<void>(container.extract(converts_to<const_iterator>{container.find("d"sv)}));
+    REQUIRE(container.count("d"sv) == 0);
+    REQUIRE(container.size() == 1);
+
+    // still by key
+    REQUIRE(container.erase("d"sv) == 0);
+    REQUIRE(container.extract("e").has_value());
+    REQUIRE(container.empty());
+}
+
+} // namespace
+
+TYPE_TO_STRING_MAP(std::string, int, docs::string_hash, std::equal_to<>);
+TYPE_TO_STRING_SET(std::string, docs::string_hash, std::equal_to<>);
+
+// Was taken for a key, and did not compile because the hash does not know it.
+TEST_CASE_MAP("transparent_erase_what_converts_to_an_iterator", std::string, int, docs::string_hash, std::equal_to<>) {
+    erase_and_extract_at(map_t{{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}, {"e", 5}});
+}
+
+TEST_CASE_SET("transparent_erase_what_converts_to_an_iterator_set", std::string, docs::string_hash, std::equal_to<>) {
+    erase_and_extract_at(set_t{"a", "b", "c", "d", "e"});
+}
