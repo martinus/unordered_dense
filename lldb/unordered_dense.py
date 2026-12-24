@@ -102,12 +102,6 @@ def _uint(valobj, fail=None):
     return fail if value == _UINT_FAIL else value
 
 
-def _type_name(valobj):
-    if not _valid(valobj):
-        return ""
-    return valobj.GetTypeName() or valobj.GetDisplayTypeName() or ""
-
-
 def _vector_begin_end(vec_valobj):
     """Return (begin, end, pointee_type) of a std::vector, or None.
 
@@ -256,7 +250,8 @@ class _Storage(object):
         if not elem_size:
             return
 
-        segment_bytes = _Storage._segment_bytes(_type_name(values))
+        # The canonical type: the name of m_values itself ends in "::value_container_type".
+        segment_bytes = _Storage._segment_bytes(values.GetType().GetCanonicalType().GetName() or "")
         self._elems_per_block = _Storage._elements_per_block(elem_size, segment_bytes)
 
         # Block pointers are read lazily in address_of(): LLDB only fetches
