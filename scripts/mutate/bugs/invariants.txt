@@ -550,11 +550,11 @@
 # never fill more than one block, entirely invisible.
 <<<
     [[nodiscard]] constexpr auto operator[](std::size_t i) noexcept -> T& {
-        return m_blocks[i >> num_bits][i & mask];
+        return m_blocks[i >> layout::num_bits][i & layout::mask];
     }
 ===
     [[nodiscard]] constexpr auto operator[](std::size_t i) noexcept -> T& {
-        return m_blocks[i >> num_bits][i >> num_bits];
+        return m_blocks[i >> layout::num_bits][i >> layout::num_bits];
     }
 >>>
 
@@ -562,9 +562,9 @@
 # A capacity that is not a whole number of blocks then gets one block too few, and the last few
 # elements are written past the end of the last one.
 <<<
-        return (capacity + num_elements_in_block - 1U) / num_elements_in_block;
+        return (capacity + layout::num_elements - 1U) / layout::num_elements;
 ===
-        return capacity / num_elements_in_block;
+        return capacity / layout::num_elements;
 >>>
 
 # shrinking a segmented_vector does not destroy the elements it drops
@@ -599,11 +599,11 @@
 # a segmented_vector frees its first block first again
 <<<
         for (auto it = m_blocks.rbegin(); it != m_blocks.rend(); ++it) {
-            std::allocator_traits<Allocator>::deallocate(ba, *it, num_elements_in_block);
+            std::allocator_traits<Allocator>::deallocate(ba, *it, layout::num_elements);
         }
 ===
         for (auto ptr : m_blocks) {
-            std::allocator_traits<Allocator>::deallocate(ba, ptr, num_elements_in_block);
+            std::allocator_traits<Allocator>::deallocate(ba, ptr, layout::num_elements);
         }
 >>>
 

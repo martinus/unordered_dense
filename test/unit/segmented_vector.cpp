@@ -918,3 +918,27 @@ TEST_CASE("segmented_vector_reserve_leaves_it_to_the_allocator_what_there_is") {
     REQUIRE_THROWS_AS(bytes.reserve(max / 10 * 6), std::bad_alloc);
     REQUIRE_THROWS_AS(bytes.reserve(max - 1), std::length_error);
 }
+
+namespace {
+
+// clang and MSVC rejected this one for the segmented containers, while std::vector and map took it
+struct segmented_node {
+    ankerl::unordered_dense::segmented_map<int, segmented_node> m_children{};
+    ankerl::unordered_dense::segmented_vector<segmented_node> m_more{};
+    int m_value = 0;
+};
+
+} // namespace
+
+TEST_CASE("segmented_map_of_an_incomplete_type") {
+    auto node = segmented_node();
+    for (int i = 0; i < 100; ++i) {
+        node.m_children[i].m_children[i].m_value = i;
+        node.m_more.emplace_back().m_value = i;
+    }
+    auto const copy = node;
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(copy.m_children.at(i).m_children.at(i).m_value == i);
+        REQUIRE(copy.m_more[static_cast<std::size_t>(i)].m_value == i);
+    }
+}
