@@ -140,13 +140,17 @@
 #        define ANKERL_UNORDERED_DENSE_STD_MODULE 0
 #    endif
 
+// import std exports no macros: a translation unit that defines ANKERL_UNORDERED_DENSE_STD_MODULE
+// includes <cstdint> before import std, for UINT64_C, and <version> for map::lookup and the pmr aliases.
 #    if !ANKERL_UNORDERED_DENSE_STD_MODULE
 #        include "stl.h"
+#    elif defined(__cpp_lib_memory_resource) && !defined(ANKERL_UNORDERED_DENSE_PMR) && \
+        !defined(ANKERL_UNORDERED_DENSE_DISABLE_PMR)
+#        define ANKERL_UNORDERED_DENSE_PMR std::pmr // NOLINT(cppcoreguidelines-macro-usage)
 #    endif
 
 // map::lookup(key) returns std::optional<T&> (P3091, C++29), so it is there when the library has
-// std::optional<T&> (P2988, C++26). import std exports no macros: a translation unit that defines
-// ANKERL_UNORDERED_DENSE_STD_MODULE includes <version> before this header to get lookup.
+// std::optional<T&> (P2988, C++26).
 #    if defined(__cpp_lib_optional) && __cpp_lib_optional >= 202506L
 #        define ANKERL_UNORDERED_DENSE_HAS_LOOKUP 1 // NOLINT(cppcoreguidelines-macro-usage)
 #    else

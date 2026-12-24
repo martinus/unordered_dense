@@ -356,7 +356,7 @@ none, as in the standard.
 `std::optional<T&>` is C++26 ([P2988](https://wg21.link/p2988)), so `lookup` is there when the
 standard library has it (`__cpp_lib_optional >= 202506L`, e.g. gcc 16's libstdc++ at
 `-std=c++26`) and `ANKERL_UNORDERED_DENSE_HAS_LOOKUP` is then `1`. Under `import std`, which carries
-no macros, include `<version>` before the header. Older standards keep `find`.
+no macros, include `<version>` before the header, see [Modules](#modules). Older standards keep `find`.
 
 ### `auto hash_for(K const& key) const -> precomputed_hash`
 
@@ -1069,6 +1069,20 @@ their `pmr::` versions, `map_view`, `set_view`, `segmented_vector`, the bucket t
 `clear_mode`, `trust`, `verify_level` and `std::erase_if`. The optional headers (`huge_page_allocator.h`,
 `mapped_view.h`, `realloc_vector.h`) are not part of it. The module also compares fingerprints without SSE2,
 see [Disabling the Vector Probe](#disabling-the-vector-probe).
+
+The header itself works in a translation unit that says `import std`, when `ANKERL_UNORDERED_DENSE_STD_MODULE`
+is defined to 1. `import std` carries no macros, so the header needs `<cstdint>` for `UINT64_C`, and `<version>`
+for `lookup` and the `pmr::` aliases. gcc 16 takes no system header after the import, so the one for the
+vector probe comes first too (`<arm_neon.h>` on AArch64):
+
+```cpp
+#include <cstdint>
+#include <version>
+#include <emmintrin.h>
+import std;
+#define ANKERL_UNORDERED_DENSE_STD_MODULE 1
+#include <ankerl/unordered_dense.h>
+```
 
 ## Disabling the Vector Probe
 

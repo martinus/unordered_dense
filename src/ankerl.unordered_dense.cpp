@@ -12,7 +12,7 @@ module;
 
 #if ANKERL_UNORDERED_DENSE_STD_MODULE
 #    include <cstdint> // for UINT64_C
-#    include <version> // for __cpp_lib_optional, which decides whether map::lookup exists
+#    include <version> // for __cpp_lib_optional and __cpp_lib_memory_resource: map::lookup and pmr
 import std;
 #endif
 
