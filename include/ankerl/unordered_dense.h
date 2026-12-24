@@ -3477,8 +3477,10 @@ private:
             target = std::move(from);
         }
     }
-    static constexpr bool replace_value_is_nothrow =
-        std::is_nothrow_move_assignable_v<value_type> || std::is_nothrow_move_constructible_v<value_type>;
+    // A function for the same reason as hash_is_nothrow(): the mapped type may be incomplete when the class is named.
+    static constexpr auto replace_value_is_nothrow() -> bool {
+        return std::is_nothrow_move_assignable_v<value_type> || std::is_nothrow_move_constructible_v<value_type>;
+    }
 
     // The hash that finish_erase() needs to move the last value into the hole. A hash that may throw is
     // asked before the erase changes anything. One that does not is asked by finish_erase(), when both
@@ -3502,7 +3504,7 @@ private:
         if (value_idx_to_remove != m_values.size() - 1) {
             // no luck, we'll have to replace the value with the last one and update the index accordingly
             auto& val = m_values[value_idx_to_remove];
-            if constexpr (replace_value_is_nothrow) {
+            if constexpr (replace_value_is_nothrow()) {
                 replace_value(val, std::move(m_values.back()));
             } else {
                 // There is no way back from a value that is half replaced in the middle of the others.
@@ -3972,14 +3974,14 @@ private:
                     move_home(r.group_idx, r.lane, mh);
                     // as with the placement below: a move that throws leaves a value to drop
                     auto const has_moved = write != read;
-                    if constexpr (!replace_value_is_nothrow) {
+                    if constexpr (!replace_value_is_nothrow()) {
                         ++read;
                     }
                     if (has_moved) {
                         replace_value(*write, std::move(value));
                     }
                     ++write;
-                    if constexpr (replace_value_is_nothrow) {
+                    if constexpr (replace_value_is_nothrow()) {
                         ++read;
                     }
                     continue;
