@@ -32,7 +32,7 @@ Answering a speed question from memory has produced wrong numbers here more than
 | the map, single implementation file | `include/ankerl/unordered_dense.h` (+ `stl.h` = its std includes, split out for `import std`; both are needed to copy the header) |
 | opt-in huge page allocator | `include/ankerl/huge_page_allocator.h` (separate: needs `<sys/mman.h>`; never referenced by the map) |
 | opt-in file mapping for `map_view` | `include/ankerl/mapped_view.h` (separate: needs `<sys/mman.h>`; never referenced by the map) |
-| tests + benchmarks, one doctest binary `udm-test` | `test/unit/*.cpp`, `test/bench/*.cpp`, `test/bench/workloads.h` (the scored workloads), `test/app/` (doctest.h with `TEST_CASE_MAP`, allocator fixtures), `test/oldest_compiler/main.cpp` (no doctest, for the gcc 7 and clang 5 legs) |
+| tests + benchmarks, one doctest binary `udm-test` | `test/unit/*.cpp`, `test/bench/*.cpp`, `test/bench/workloads.h` (the scored workloads), `test/app/` (doctest.h with `TEST_CASE_MAP`, allocator fixtures; a new public function goes into `type_matrix.h`, a kind of type that had a bug into `type_zoo.h`), `test/oldest_compiler/main.cpp` (no doctest, for the gcc 7 and clang 5 legs) |
 | evidence, ~150 entries in 16 topic sections | `notes/index-design.md` — grep it before proposing anything; each section opens with **Where it stands** |
 | measurement harnesses | `scripts/ab/` — `README.md` there documents `run.sh` (paired), `maps.sh`/`maps_one.sh` (other maps, perf), the rest below |
 | mutation testing | `scripts/mutate/mutate.py`, bug files in `scripts/mutate/bugs/`; rules in the `mutation-fuzzing` skill |
