@@ -1508,7 +1508,10 @@ public:
     }
 
     void reserve(std::size_t new_capacity) {
-        m_blocks.reserve(calc_num_blocks_for_capacity(new_capacity));
+        // More than the address space holds is the length_error of std::vector, before anything is allocated. The
+        // number of blocks alone does not show it: it wraps around to 0, and in 32 bit it can be one that fits.
+        constexpr auto size_max = (std::numeric_limits<std::size_t>::max)();
+        m_blocks.reserve(new_capacity > size_max / sizeof(T) - mask ? size_max : calc_num_blocks_for_capacity(new_capacity));
         while (new_capacity > capacity()) {
             increase_capacity();
         }

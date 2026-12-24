@@ -11,6 +11,7 @@
 #include <new>    // for bad_alloc
 #include <type_traits>
 #include <utility> // for pair, move
+#include <vector>
 
 // The allocator itself, then the map on top of it over every container shape. The map part is what
 // #231 asked for -- that it round-trips -- and the shapes are not decoration: segmented_vector asks
@@ -199,3 +200,24 @@ TEST_CASE("huge_page_allocator_size_overflow_throws") {
     static_assert(!huge<char>::is_huge(max));
     static_assert(!huge<char>::is_huge(max - huge<char>::huge_page_size));
 }
+
+#if ANKERL_UNORDERED_DENSE_HAS_MADV_HUGEPAGE // Windows has no alignment of more than 8 KB for a type
+
+TEST_CASE("huge_page_allocator_leaves_a_larger_alignment_to_std_allocator") {
+    constexpr auto alignment = std::size_t{4} << 20U;
+    struct alignas(alignment) over_aligned {
+        char m_data[alignment]; // NOLINT(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
+    };
+    auto alloc = huge<over_aligned>();
+    auto blocks = std::vector<over_aligned*>();
+    for (int i = 0; i < 8; ++i) {
+        blocks.push_back(alloc.allocate(1));
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+        REQUIRE(reinterpret_cast<std::uintptr_t>(blocks.back()) % alignment == 0);
+    }
+    for (auto* block : blocks) {
+        alloc.deallocate(block, 1);
+    }
+}
+
+#endif

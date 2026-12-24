@@ -5,12 +5,17 @@
 #include <app/doctest.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <third-party/nanobench.h>
 
 #include <algorithm>
 #include <deque>
 #include <iterator>
+#include <limits>
+#include <memory>
+#include <new>
 #include <numeric>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -856,3 +861,60 @@ TEST_CASE("pmr_segmented_map_hands_its_resource_on") {
 }
 
 #endif
+
+// The number of blocks wrapped around to zero, and reserve() then allocated until no memory was left.
+TEST_CASE("segmented_vector_reserve_near_size_max_throws") {
+    auto vec = ankerl::unordered_dense::segmented_vector<std::uint64_t>();
+    vec.emplace_back(1U);
+    auto const capacity = vec.capacity();
+    auto const max = (std::numeric_limits<std::size_t>::max)();
+    for (std::size_t less = 0; less < 3; ++less) {
+        REQUIRE_THROWS_AS(vec.reserve(max - less), std::length_error);
+        REQUIRE_THROWS_AS(vec.resize(max - less), std::length_error);
+    }
+    REQUIRE(vec.capacity() == capacity);
+    REQUIRE(vec.size() == 1);
+    REQUIRE(vec[0] == 1U);
+}
+
+namespace {
+
+// Refuses what is large only: in a debug build MSVC's std::vector allocates a proxy in its noexcept constructor.
+template <typename T>
+struct no_memory_allocator {
+    using value_type = T;
+
+    no_memory_allocator() = default;
+    template <typename U>
+    explicit no_memory_allocator(no_memory_allocator<U> const& /*other*/) noexcept {}
+
+    [[nodiscard]] auto allocate(std::size_t n) -> T* {
+        if (n > 1000) {
+            throw std::bad_alloc();
+        }
+        return std::allocator<T>().allocate(n);
+    }
+    void deallocate(T* p, std::size_t n) noexcept {
+        std::allocator<T>().deallocate(p, n);
+    }
+
+    friend auto operator==(no_memory_allocator const& /*a*/, no_memory_allocator const& /*b*/) noexcept -> bool {
+        return true;
+    }
+    friend auto operator!=(no_memory_allocator const& /*a*/, no_memory_allocator const& /*b*/) noexcept -> bool {
+        return false;
+    }
+};
+
+} // namespace
+
+// The elements are not in one array, so more than half of the address space is not too much to ask for: a 32 bit
+// process can have it.
+TEST_CASE("segmented_vector_reserve_leaves_it_to_the_allocator_what_there_is") {
+    auto const max = (std::numeric_limits<std::size_t>::max)();
+    auto vec = ankerl::unordered_dense::segmented_vector<std::uint64_t, no_memory_allocator<std::uint64_t>>();
+    REQUIRE_THROWS_AS(vec.reserve(max / sizeof(std::uint64_t) / 10 * 6), std::bad_alloc);
+    auto bytes = ankerl::unordered_dense::segmented_vector<unsigned char, no_memory_allocator<unsigned char>>();
+    REQUIRE_THROWS_AS(bytes.reserve(max / 10 * 6), std::bad_alloc);
+    REQUIRE_THROWS_AS(bytes.reserve(max - 1), std::length_error);
+}

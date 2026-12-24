@@ -162,9 +162,9 @@ public:
     // Whether a request for n objects takes the huge page path. Deallocate has to make exactly the
     // same decision from the same n, which is why it is a pure function of n and the types. A size
     // that does not fit into a size_t, or not once it is rounded up and aligned, is not one:
-    // std::allocator throws for it.
+    // std::allocator throws for it. Neither is a type aligned to more than a huge page.
     [[nodiscard]] static constexpr auto is_huge(std::size_t n) noexcept -> bool {
-        return uses_huge_pages && n >= Threshold / sizeof(T) &&
+        return uses_huge_pages && alignof(T) <= huge_page_size && n >= Threshold / sizeof(T) &&
                n <= ((std::numeric_limits<std::size_t>::max)() - 2 * huge_page_size) / sizeof(T) && n * sizeof(T) >= Threshold;
     }
 
