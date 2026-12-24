@@ -1163,6 +1163,7 @@ number. Runtimes are on the 7950X unless noted; "-" means the script does not sa
 | `small_hits.sh` | hits in tables of 1000 to 16000 entries, across releases | #346 | - | - |
 | `small_maps.sh` + `small_maps_variants.py` | many maps of 0 to 32 entries | #304 | - | - |
 | `clear_sparse.sh` | what `clear()` costs on a sparse table | #381 | ~40 min a pass per compiler (Threadripper 3995WX) | - |
+| `merge_sparse_source.cpp` | `merge()` out of a source with few entries in a large index | - | 2 s | built by hand |
 | `unique.cpp` | uniquing a vector with `replace()` + `extract()` | - | - | - |
 | `bulk_visit.cpp`, `range_insert.cpp`, `replace_bulk.cpp`, `merge.cpp` | the bulk pipelines | #242, #247, #248, #257 | - | built by hand |
 
