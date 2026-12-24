@@ -228,6 +228,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [Fuzzing](#fuzzing) · method
   - [CI](#ci) · method
   - [Offline builds](#offline-builds) · method
+  - [A matrix of unusual types, and a fuzz target that lets every step fail](#a-matrix-of-unusual-types-and-a-fuzz-target-that-lets-every-step-fail) · 2026-12-24 · kept
 
 <!-- /contents -->
 
@@ -6163,3 +6164,36 @@ One leg builds `--unity=on --unity-size=16`. Unity is off by default because tou
 
 If meson cannot download the wrap subprojects (e.g. GitHub release tarballs blocked), fetch doctest and fmt into `subprojects/doctest-2.5.3/` and `subprojects/fmt-12.0.0/`. These match the `directory` field of the `.wrap` files, and the version numbers must keep agreeing. Add a minimal `meson.build` in each declaring `doctest_dep` (header-only, include dir `doctest/`) or `fmt_dep` (include dir `include/`, sources `src/format.cc`, `src/os.cc`) and calling `meson.override_dependency()`. Meson skips the download when the directory exists. These directories are gitignored; do not commit them.
 
+### A matrix of unusual types, and a fuzz target that lets every step fail
+
+*2026-12-24 · #432 · kept · Ryzen 9 7950X, clang 22 and gcc 16, `test/app/type_matrix.h`, `test/app/type_zoo.h`, `test/unit/fuzz_faults.cpp`*
+
+A bug hunt over 5.5.0 (#430) found 14 bugs in the code, none of them in `find`, `insert` or `erase` with ordinary types. By count, 9 of them need an unusual type: the suite asks much of each operation, but nearly always with `int` and `std::string`. Mutation testing does not show this, since it asks about the code and not about the types it is instantiated with. Two or three of the others need an allocation or an assignment to fail at one particular step.
+
+**The type matrix** runs every public function of the map and the set on 14 types, one of them a plain `int`, and compares with a `std::unordered_map<int, int>` of the numbers the types were made from: no address and no comma operator, over-aligned, larger than a segment, made from anything, with functions like `move` and `destroy` in its namespace, move only (relocatable and not), copy only, with a pointer into itself, looked up with another type (one that hashes differently, one that an rvalue conversion empties), `bool`, and a hash and an equality that are final, stateful and may throw when copied. Against the header before #430 it reports these:
+
+| type | what it reports in the header before #430 |
+|---|---|
+| no address | `realloc_vector` does not compile, it used `&` |
+| other number | `visit()` misses keys |
+| other pointer | `visit()` with move iterators empties the caller's keys; the review of #430 found it, not the hunt |
+| odd functions | `view()` is noexcept although the copy of the hash is not |
+| made from anything | `insert(first, last)` of a set is ambiguous; this one was new, and is fixed in the same PR |
+
+It does not report the rest of the 14: recursive types (`maps_of_maps.cpp` and `segmented_vector.cpp` have those, and only MSVC and clang object), an alignment above 2 MB, a reserve near `SIZE_MAX`, the module, the lldb formatter.
+
+The run takes 0.1 s, the compile time is the cost. All types on six tables in one file took 311 s with the sanitizers, against 25 s for the slowest file before it. It is the force-inlined table at each call site, not doctest: with a function call for each `REQUIRE` it was 303 s. So there are three files, and only types that ask something of their container get all containers: 41 s, 30 s and 18 s, before `realloc_set` came back in. That one is needed, because a map's container holds pairs, and without it the matrix missed the first line of the table.
+
+**`fuzz_faults`** picks an operation, a kind of step (allocation, hash, comparison, copy, move, assignment) and an n, and the n-th such step throws; optionally every one after it does too. After each operation both maps must be consistent, hold what the operation is allowed to leave behind, and leak nothing. The value is in what it was tried on: the recovery code was taken out of the header, one `catch` at a time.
+
+| | found |
+|---|---|
+| first version | 8 of 12 |
+| with an `emplace` that has to build the value first, and an assignment that fails after it changed something | 10 of 12 |
+| with a sparse `clear()` of a nearly empty map | 11 of 12 |
+
+The twelfth leaves an overflow counter too high, which changes no answer. An earlier private version with 48 keys missed a planted bug in 350000 runs, because the index never grew. The committed corpus finds all 11 in the replay that the unit suite does. Two of its 370 files are there for that alone, `9364859d…` (move assignment between unequal allocators) and `c565c6ea…` (`replace_key()`): a minimization by coverage drops them, so put them back after one. On the real header about 1.4M runs found nothing.
+
+It cannot let `realloc` fail, because `realloc_vector` has no allocator; `realloc_vector.cpp` does that by hand.
+
+`fuzz_index_view` was missing from the nightly `fuzz.yml` since it was added in #299, so it had only been fuzzed by hand. It is in there now.

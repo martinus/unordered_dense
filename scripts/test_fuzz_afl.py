@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -61,6 +62,26 @@ def smt_machine(physical: int, threads: int = 2, adjacent: bool = False) -> dict
         for cpu in siblings:
             layout[cpu] = ",".join(str(s) for s in siblings)
     return layout
+
+
+class EveryListOfTargets(unittest.TestCase):
+    """fuzz_index_view was fuzzed by this script and never by the nightly workflow: the names are
+    written down in five places."""
+
+    def test_names_the_fuzz_targets_there_are(self):
+        root = SCRIPT.parent.parent
+        targets = sorted(p.stem for p in (root / "test" / "unit").glob("fuzz_*.cpp"))
+        self.assertEqual(sorted(load_script().ALL_TARGETS), targets)
+
+        workflow = (root / ".github" / "workflows" / "fuzz.yml").read_text()
+        meson = (root / "test" / "meson.build").read_text()
+        lists = re.findall(r"^ *target: \[(.*)\]$", workflow, re.MULTILINE)
+        self.assertEqual(len(lists), 2, "the fuzz and the minimize job")
+        lists += re.findall(r"^ *foreach fuzz_target : \[(.*)\]$", meson, re.MULTILINE)
+        self.assertEqual(len(lists), 3, "and the executables")
+        lists.append(" ".join(re.findall(r"^    'unit/(fuzz_\w+)\.cpp',$", meson, re.MULTILINE)))  # the unit suite
+        for names in lists:
+            self.assertEqual(sorted(re.findall(r"\w+", names)), targets)
 
 
 class FakeProcess:
