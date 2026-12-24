@@ -66,3 +66,25 @@ TEST_CASE_MAP("mapmap_map", counter::obj, ankerl::unordered_dense::map<counter::
 TEST_CASE_MAP("mapmap_segmented_map", counter::obj, ankerl::unordered_dense::segmented_map<counter::obj, counter::obj>) {
     check_maps_of_maps<map_t>();
 }
+
+namespace {
+
+// Does not compile with MSVC if the class has a constant that needs the mapped type to be complete
+struct map_node {
+    ankerl::unordered_dense::map<int, map_node> m_children{};
+    int m_value = 0;
+};
+
+} // namespace
+
+TEST_CASE("map_of_an_incomplete_type") {
+    auto node = map_node();
+    for (int i = 0; i < 100; ++i) {
+        node.m_children[i].m_children[i].m_value = i;
+    }
+    REQUIRE(node.m_children.erase(0) == 1);
+    auto const copy = node;
+    for (int i = 1; i < 100; ++i) {
+        REQUIRE(copy.m_children.at(i).m_children.at(i).m_value == i);
+    }
+}
