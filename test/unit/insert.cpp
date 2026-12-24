@@ -3,10 +3,12 @@
 #include <app/counter.h>
 #include <app/doctest.h>
 
-#include <string>  // for string
-#include <tuple>   // for forward_as_tuple
-#include <utility> // for piecewise_construct
-#include <vector>  // for vector
+#include <cstddef>     // for size_t
+#include <string>      // for string
+#include <tuple>       // for forward_as_tuple
+#include <type_traits> // for enable_if_t, is_same_v, decay_t
+#include <utility>     // for piecewise_construct
+#include <vector>      // for vector
 
 TEST_CASE_MAP("insert", unsigned int, int) {
     auto map = map_t();
@@ -123,4 +125,42 @@ TEST_CASE_SET("emplace_without_arguments_set", int) {
     REQUIRE(set.emplace().second);
     REQUIRE_FALSE(set.emplace().second);
     REQUIRE(set.size() == 1);
+}
+
+namespace {
+
+// Can be made from everything, as std::any can.
+struct from_anything {
+    int m_value = 0;
+
+    from_anything() = default;
+    explicit from_anything(int value)
+        : m_value(value) {}
+    template <typename T, std::enable_if_t<!std::is_same_v<std::decay_t<T>, from_anything>, bool> = true>
+    from_anything(T const& /*unused*/) // NOLINT(google-explicit-constructor)
+        : m_value(-1) {}
+
+    auto operator==(from_anything const& other) const -> bool {
+        return m_value == other.m_value;
+    }
+};
+
+struct from_anything_hash {
+    auto operator()(from_anything const& x) const noexcept -> std::size_t {
+        return static_cast<std::size_t>(x.m_value);
+    }
+};
+
+} // namespace
+
+// Was ambiguous: a hint and an iterator to make the key from. std::unordered_set takes it as a range.
+TEST_CASE_SET("insert_a_range_of_what_can_be_made_from_an_iterator", from_anything, from_anything_hash) {
+    auto source = set_t();
+    source.insert(from_anything(1));
+    source.insert(from_anything(2));
+    auto set = set_t(source.begin(), source.end());
+    REQUIRE(set == source);
+    set.clear();
+    set.insert(source.begin(), source.end());
+    REQUIRE(set == source);
 }
