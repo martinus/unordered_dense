@@ -334,6 +334,8 @@ public:
 //   was when they throw: elements, size, capacity and data(). The one exception is a T that is
 //   neither relocatable nor copyable and whose move constructor may throw: its elements have to be
 //   moved, and a throw halfway leaves some of them moved from (size and capacity still unchanged).
+//   The container, not the arguments: a relocatable element that grows the block is made from them
+//   first, so what was moved in is lost when there is no memory. Only push_back(T&&) gives it back.
 // - assign leaves a valid container that may hold only some of the new elements, or none.
 // - A constructor that throws destroys and frees what it made.
 // - The destructor, clear, pop_back, swap and the move operations do not throw; a T whose
@@ -696,6 +698,20 @@ private:
         }
     };
 
+    // As grow_relocating, for a T that is moved in without a throw. It is moved after the realloc, so it
+    // is untouched when there is no memory, as with std::vector; merge() relies on that. It may be an
+    // element of the block itself.
+    auto grow_moving(std::size_t new_capacity, T& from) -> T& {
+        auto const* const p = std::addressof(from);
+        auto const is_inside = !std::less<T const*>{}(p, m_data) && std::less<T const*>{}(p, m_end);
+        auto const idx = is_inside ? p - m_data : 0;
+        reallocate(new_capacity);
+        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) -- placement new; the block owns it
+        auto* const added = ::new (static_cast<void*>(m_end)) T(std::move(is_inside ? m_data[idx] : from));
+        ++m_end;
+        return *added;
+    }
+
     // realloc frees the old block, and an argument may refer into it (v.emplace_back(v[0])), so the
     // element is made in storage first. It is then relocated into the block by its bytes, as realloc
     // relocates every other element, and not moved: a declared relocatable T's move constructor may
@@ -710,8 +726,8 @@ private:
             reallocate(new_capacity);
 #if ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
         } catch (...) {
-            // std::vector does not touch a moved argument when it runs out of memory, and merge()
-            // relies on it. A T that cannot be assigned without a throw is lost.
+            // std::vector does not touch a moved argument when it runs out of memory. Here one that is not
+            // a T, or that can be neither moved nor assigned without a throw, is lost.
             if constexpr (std::is_same_v<void(Args && ...), void(T&&)> && std::is_nothrow_move_assignable_v<T>) {
                 ((args = std::move(*tmp)), ...);
             }
@@ -728,7 +744,10 @@ private:
     template <class... Args>
     ANKERL_UNORDERED_DENSE_NOINLINE auto emplace_back_grow(Args&&... args) -> T& {
         auto const new_capacity = grown_capacity();
-        if constexpr (is_trivially_relocatable_v<T>) {
+        if constexpr (is_trivially_relocatable_v<T> && std::is_same_v<void(Args && ...), void(T&&)> &&
+                      std::is_nothrow_move_constructible_v<T>) {
+            return grow_moving(new_capacity, args...);
+        } else if constexpr (is_trivially_relocatable_v<T>) {
             // The new element needs storage of its own while the block moves (see
             // grow_relocating). On the stack only while it is small: std::vector builds it in the
             // new block, so a large T would otherwise overflow a stack that std::vector gets by on
@@ -750,7 +769,7 @@ private:
                     T value;
                 };
                 auto storage = stack_element();
-                return grow_relocating(new_capacity, &storage.value, std::forward<Args>(args)...);
+                return grow_relocating(new_capacity, std::addressof(storage.value), std::forward<Args>(args)...);
             } else {
                 auto const storage = heap_element();
                 return grow_relocating(new_capacity, storage.get(), std::forward<Args>(args)...);

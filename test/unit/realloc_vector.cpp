@@ -11,6 +11,7 @@
 #include <functional> // for less, less_equal
 #include <iterator>
 #include <memory> // for unique_ptr, shared_ptr, weak_ptr
+#include <new>    // for bad_alloc
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -25,6 +26,7 @@
 #if defined(__linux__)
 #    include <climits> // for PTHREAD_STACK_MIN
 #    include <pthread.h>
+#    include <sys/resource.h> // for setrlimit
 #endif
 
 // Two #if for clang's sanitizers: gcc 7's preprocessor rejects `defined(__has_feature) && ...`.
@@ -1042,3 +1044,130 @@ TEST_CASE("realloc_map_round_trips") {
     REQUIRE(set.contains(n - 1));
     REQUIRE(!set.contains(n));
 }
+
+namespace {
+
+// relocatable, moved without a throw, but its assignment may throw
+struct rv_assignment_may_throw {
+    using IsRelocatable = std::true_type;
+
+    std::unique_ptr<int> m_ptr;
+
+    explicit rv_assignment_may_throw(int i)
+        : m_ptr(std::make_unique<int>(i)) {}
+    rv_assignment_may_throw(rv_assignment_may_throw&& other) noexcept
+        : m_ptr(std::move(other.m_ptr)) {}
+    rv_assignment_may_throw(rv_assignment_may_throw const&) = delete;
+    auto operator=(rv_assignment_may_throw const&) -> rv_assignment_may_throw& = delete;
+    // NOLINTNEXTLINE(cppcoreguidelines-noexcept-move-operations,hicpp-noexcept-move,performance-noexcept-move-constructor)
+    auto operator=(rv_assignment_may_throw&& other) -> rv_assignment_may_throw& {
+        m_ptr = std::move(other.m_ptr);
+        return *this;
+    }
+    ~rv_assignment_may_throw() = default;
+};
+
+// takes its own address only through std::addressof
+struct rv_overloaded_address {
+    std::uint64_t m_value;
+    // NOLINTNEXTLINE(google-runtime-operator)
+    auto operator&() const -> rv_overloaded_address* {
+        return nullptr;
+    }
+};
+
+} // namespace
+
+TEST_CASE("realloc_vector_grows_a_type_that_overloads_the_address_operator") {
+    auto v = ud::realloc_vector<rv_overloaded_address>();
+    for (std::uint64_t i = 0; i < 100; ++i) {
+        v.emplace_back(rv_overloaded_address{i});
+        v.push_back(v[0]);
+    }
+    REQUIRE(v.size() == 200);
+    for (std::size_t i = 0; i < 100; ++i) {
+        REQUIRE(v[2 * i].m_value == i);
+        REQUIRE(v[2 * i + 1].m_value == 0);
+    }
+}
+
+TEST_CASE("realloc_vector_moves_its_own_element_while_it_grows") {
+    for (std::size_t from = 0; from < 40; ++from) {
+        auto v = ud::realloc_vector<rv_assignment_may_throw>();
+        for (int i = 0; i < 40 || v.size() < v.capacity(); ++i) {
+            v.emplace_back(i);
+        }
+        auto const size = v.size();
+        v.emplace_back(std::move(v[from])); // moves the whole block
+        REQUIRE(v.size() == size + 1);
+        REQUIRE(!v[from].m_ptr);
+        REQUIRE(*v.back().m_ptr == static_cast<int>(from));
+    }
+}
+
+#if defined(__linux__) && !RV_ASAN && !RV_TSAN && ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()
+namespace {
+
+// No more address space for the process while this lives, so a realloc of a big block fails.
+class rv_no_more_memory {
+    struct rlimit m_old{};
+
+public:
+    rv_no_more_memory() {
+        REQUIRE(0 == ::getrlimit(RLIMIT_AS, &m_old));
+        auto limit = m_old;
+        limit.rlim_cur = 1;
+        REQUIRE(0 == ::setrlimit(RLIMIT_AS, &limit));
+    }
+    ~rv_no_more_memory() {
+        ::setrlimit(RLIMIT_AS, &m_old);
+    }
+    rv_no_more_memory(rv_no_more_memory const&) = delete;
+    rv_no_more_memory(rv_no_more_memory&&) = delete;
+    auto operator=(rv_no_more_memory const&) -> rv_no_more_memory& = delete;
+    auto operator=(rv_no_more_memory&&) -> rv_no_more_memory& = delete;
+};
+
+} // namespace
+
+// The source kept the element, but emptied: with the key gone too it could equal one still there.
+TEST_CASE("realloc_map_merge_out_of_memory_leaves_the_element_in_the_source") {
+    // Big enough for the block to be an mmap of its own: a smaller one may fit into freed heap.
+    struct padded : rv_assignment_may_throw {
+        using rv_assignment_may_throw::rv_assignment_may_throw;
+        std::array<std::uint64_t, 28> m_padding{};
+    };
+    using map_t = ud::realloc_map<int, padded>;
+    static_assert(!std::is_nothrow_move_assignable_v<map_t::value_type>);
+    static_assert(std::is_nothrow_move_constructible_v<map_t::value_type>);
+    auto target = map_t();
+    auto next = 0;
+    while (target.size() < 200000 || target.size() < target.values().capacity()) {
+        target.try_emplace(next, next);
+        ++next;
+    }
+    auto source = map_t();
+    for (int i = 0; i < 5; ++i) {
+        source.try_emplace(next + i, next + i);
+    }
+    auto threw = false;
+    try {
+        auto const no_memory = rv_no_more_memory();
+        target.merge(source);
+    } catch (std::bad_alloc const&) {
+        threw = true;
+    }
+    if (!threw) {
+        MESSAGE("no RLIMIT_AS here (qemu's user mode ignores it), so nothing was tested");
+        return;
+    }
+    REQUIRE(source.size() == 5);
+    REQUIRE(target.size() == static_cast<std::size_t>(next));
+    for (int i = 0; i < 5; ++i) {
+        auto it = source.find(next + i);
+        REQUIRE(it != source.end());
+        REQUIRE(it->second.m_ptr);
+        REQUIRE(*it->second.m_ptr == next + i);
+    }
+}
+#endif
