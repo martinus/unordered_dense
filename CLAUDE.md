@@ -49,7 +49,8 @@ Answering a speed question from memory has produced wrong numbers here more than
   exits at once after a push, before any check exists), then merge only if every leg of
   `gh pr checks N` reads `pass` (37 legs since 2026-12-15, #409); otherwise report. Read the tabular view:
   the JSON `conclusion` is `""` while pending, not null. A leg cancelled with "not acquired by
-  Runner" (macOS arm64 capacity, #394) never ran and is not a failure: `rerun-unacquired.yml`
+  Runner" (macOS capacity, #394; pull requests use Intel Macs since 2026-12-24 for that reason, arm64
+  runs on main only) never ran and is not a failure: `rerun-unacquired.yml`
   re-runs it on its own, three attempts at most, and so does `watch_ci.sh`.
   Run `gh pr checks N` before saying a PR's CI "is running": two such legs sat unnoticed (#392).
 - **A contributor's PR** (fork): its CI waits for the owner's approval (`watch_ci.sh` exits 2,

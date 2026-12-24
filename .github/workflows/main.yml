@@ -82,6 +82,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60 # the default is six hours; the slowest leg in 40 runs took 27 minutes
     strategy:
       # One failing configuration should not hide the state of the others.
       fail-fast: false
@@ -183,13 +184,17 @@ jobs:
             apt: libboost-dev gcc-multilib g++-multilib
             setup_args: -Dcpp_args=-m32 -Dcpp_link_args=-m32
 
-          - name: macOS (C++17, arm64bit)
-            id: macos-cpp17
-            os: macos-latest
+          # A pull request builds on Intel: from 2026-12-22 to 24, half of the arm64 macOS jobs got no
+          # runner within 15 minutes, and GitHub expects that to last until about February 2027. One leg
+          # stays on arm64 for main and the weekly run, where nobody waits for it to merge. The Linux
+          # arm64 legs cover NEON. Once the runners are back: both legs on macos-latest.
+          - name: macOS (C++17, ${{ github.event_name == 'pull_request' && 'Intel' || 'arm64bit' }})
+            id: macos-cpp17-${{ github.event_name == 'pull_request' && 'intel' || 'arm64' }}
+            os: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
             cxx: c++
-          - name: macOS (C++23, arm64bit)
-            id: macos-cpp23
-            os: macos-latest
+          - name: macOS (C++23, Intel)
+            id: macos-cpp23-intel
+            os: macos-26-intel
             cxx: c++
             cpp_std: '23'
 
@@ -357,6 +362,9 @@ jobs:
         with:
           variant: ${{ matrix.ccache_variant || 'ccache' }}
           key: ${{ matrix.id }}
+          # Homebrew has no bottles for Intel Macs any more: "brew install ccache" compiled LLVM and
+          # Rust until the job was killed after six hours.
+          install: ${{ startsWith(matrix.os, 'macos') && 'binary' || 'detect' }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.x'
