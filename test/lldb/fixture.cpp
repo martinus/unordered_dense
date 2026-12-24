@@ -30,6 +30,18 @@ int main() {
         seg_vec.emplace_back(i * 3);
     }
 
+    // a segment size other than the default, which only the type says
+    using ankerl::unordered_dense::segmented_vector;
+    ankerl::unordered_dense::map<int,
+                                 int,
+                                 ankerl::unordered_dense::hash<int>,
+                                 std::equal_to<int>,
+                                 segmented_vector<std::pair<int, int>, std::allocator<std::pair<int, int>>, 1024>>
+        small_seg_map;
+    for (int i = 0; i < 1000; ++i) {
+        small_seg_map[i] = i * 5;
+    }
+
     ankerl::unordered_dense::map<std::string, int> empty_map;
 
 #define GT(name) std::printf("GT %s %zu %zu\n", #name, name.size(), name.bucket_count())
@@ -37,6 +49,7 @@ int main() {
     GT(int_map);
     GT(str_set);
     GT(seg_map);
+    GT(small_seg_map);
     GT(empty_map);
 #undef GT
     std::printf("GT seg_vec %zu -\n", seg_vec.size());
@@ -44,6 +57,9 @@ int main() {
     std::printf("ELEM seg_map 511 %d\n", seg_map[511]);
     std::printf("ELEM seg_map 512 %d\n", seg_map[512]);
     std::printf("ELEM seg_map 2999 %d\n", seg_map[2999]);
+    std::printf("ELEM small_seg_map 127 %d\n", small_seg_map[127]);
+    std::printf("ELEM small_seg_map 128 %d\n", small_seg_map[128]);
+    std::printf("ELEM small_seg_map 999 %d\n", small_seg_map[999]);
     std::printf("ELEM seg_vec 1999 %d\n", seg_vec[1999]);
     std::printf("ELEM int_map 4 %d\n", int_map[400]);
     std::fflush(stdout);
