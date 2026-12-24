@@ -480,7 +480,7 @@ Two things differ from `std::unordered_map::merge`, and both follow from the ele
 * **Iterators and references into either container are invalidated.** A node-based merge splices nodes, so references to the elements that move stay valid. Here an element that moves is move-constructed into the destination's vector, which may reallocate.
 * **The source's order changes.** Every element taken out of the middle of it leaves a gap that the elements behind it close. `erase()` already reorders for the same reason.
 
-`a.merge(a)` has no effect. If an operation throws - a hash, a key comparison, or an element's move - both containers are left valid and usable, `source` keeps everything not yet taken, and the one element that was being moved at the time may be lost.
+`a.merge(a)` has no effect. If an operation throws - a hash, a key comparison, or an element's move - both containers are left valid and usable, `source` keeps everything not yet taken, and the one element that was being moved at the time may be lost. A hash that throws in the very last step, where the index of `source` is rebuilt over what stays there, leaves `source` empty.
 
 `merge` is worth using over the loop it replaces: about **2x** when the two maps mostly do not overlap, which is what a merge is usually for.
 
