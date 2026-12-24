@@ -418,6 +418,8 @@ auto total_of(ankerl::unordered_dense::map<std::string, std::size_t> const& map,
 
 `f` receives `value_type&`, or `value_type const&` on a `const` map and on a `map_view` or
 `set_view`, so a visit can modify what it finds. Keys that are absent are not reported; the count says how many were there.
+`f` may look up other keys, but must not call anything that can change the container, not even `map[key]` for a key that
+is there: that can move the key's slot in the index, and the next keys of the batch have already been looked up by then.
 
 **Why it is faster than the same loop of `find()`.** A lookup on a table past the cache is two
 dependent memory accesses, the group's block and then the value the slot points at, and a loop doing
