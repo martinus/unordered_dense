@@ -3,8 +3,13 @@
 #include <app/doctest.h>
 #include <app/hashers.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <iterator>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -231,4 +236,66 @@ TEST_CASE_TEMPLATE("visit_on_read_only_views",
         ++calls;
     }) == 0U);
     REQUIRE(calls == 0);
+}
+
+// find() converts the key first when hash and equality are not transparent, so visit() has to as well
+TEST_CASE("visit_converts_a_key_of_another_type_before_it_is_hashed") {
+    auto map = ankerl::unordered_dense::map<double, int, test::template_hash>();
+    auto keys = std::vector<int>();
+    for (int i = 0; i < 100; ++i) {
+        map[i * 2] = i;
+        keys.push_back(i);
+    }
+    auto sum = 0;
+    REQUIRE(map.visit(keys.begin(), keys.end(), [&](auto const& kv) {
+        sum += kv.second;
+    }) == 50);
+    REQUIRE(sum == 49 * 50 / 2);
+
+    auto const flags = ankerl::unordered_dense::map<bool, int, test::template_hash>{{true, 3}};
+    auto const bits = std::vector<bool>{true, false, true}; // its iterator returns a proxy
+    REQUIRE(flags.visit(bits.begin(), bits.end(), [](auto const&) {
+    }) == 2);
+}
+
+namespace {
+
+// Not transparent, and takes what the key is not made from implicitly
+struct visit_string_view_hash {
+    auto operator()(std::string_view sv) const -> std::uint64_t {
+        return ankerl::unordered_dense::hash<std::string_view>{}(sv);
+    }
+};
+
+} // namespace
+
+TEST_CASE("visit_takes_keys_that_only_the_hash_and_the_equality_convert") {
+    auto const map = ankerl::unordered_dense::map<std::string, int, visit_string_view_hash, std::equal_to<>>{{"a", 1}};
+    auto const keys = std::vector<std::string_view>{"a", "b"};
+    REQUIRE(map.visit(keys.begin(), keys.end(), [](auto const&) {
+    }) == 1);
+
+    // a key that cannot be copied, by reference
+    auto pointers = ankerl::unordered_dense::map<std::unique_ptr<int>, int>();
+    pointers.try_emplace(std::make_unique<int>(1), 1);
+    auto const other = std::unique_ptr<int>();
+    auto const refs = std::vector<std::reference_wrapper<std::unique_ptr<int> const>>{pointers.begin()->first, other};
+    REQUIRE(pointers.visit(refs.begin(), refs.end(), [](auto const&) {
+    }) == 1);
+}
+
+// Hashing a key converted it from the rvalue, so it was empty before it was compared, and visit() did not find it.
+TEST_CASE("visit_takes_nothing_out_of_the_keys_it_converts") {
+    auto map = ankerl::unordered_dense::map<std::shared_ptr<int const>, int>();
+    auto keys = std::vector<std::shared_ptr<int>>();
+    for (int i = 0; i < 100; ++i) {
+        keys.push_back(std::make_shared<int>(i));
+        map.try_emplace(keys.back(), i);
+    }
+    auto sum = 0;
+    REQUIRE(map.visit(std::make_move_iterator(keys.begin()), std::make_move_iterator(keys.end()), [&](auto const& kv) {
+        sum += kv.second;
+    }) == 100);
+    REQUIRE(sum == 99 * 100 / 2);
+    REQUIRE(std::count(keys.begin(), keys.end(), nullptr) == 0);
 }

@@ -65,4 +65,12 @@ struct identity_hash {
     }
 };
 
+// Not transparent, but a template: it takes any type, and hashes 1 not as it hashes 1.0
+struct template_hash {
+    template <typename T>
+    [[nodiscard]] auto operator()(T const& t) const -> std::uint64_t {
+        return ankerl::unordered_dense::hash<T>{}(t);
+    }
+};
+
 } // namespace test

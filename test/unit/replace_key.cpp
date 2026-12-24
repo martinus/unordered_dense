@@ -1,9 +1,11 @@
 #include <app/doctest.h>
+#include <app/hashers.h>
 #include <app/print.h>
 
 #include <third-party/nanobench.h>
 
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -807,4 +809,29 @@ TEST_CASE("replace_key_with_an_assignment_that_throws") {
             REQUIRE(map.at(key) == 1);
         }
     }
+}
+
+// The new key was hashed as what it was passed as: find() did not find it, and a duplicate was not noticed.
+TEST_CASE("replace_key_converts_the_new_key_before_it_is_hashed") {
+    auto map = ankerl::unordered_dense::map<double, int, test::template_hash>();
+    map[1.0] = 10;
+    map[2.0] = 20;
+    REQUIRE(!map.replace_key(map.find(2.0), 1).second);
+    REQUIRE(map.replace_key(map.find(2.0), 7).second);
+    REQUIRE(map.size() == 2);
+    REQUIRE(map.at(1.0) == 10);
+    REQUIRE(map.at(7.0) == 20);
+    REQUIRE(!map.contains(2.0));
+}
+
+TEST_CASE("replace_key_leaves_a_key_it_does_not_take") {
+    auto map = ankerl::unordered_dense::map<std::shared_ptr<int const>, int>();
+    auto key = std::make_shared<int>(1);
+    map.try_emplace(key, 1);
+    map.try_emplace(std::make_shared<int>(2), 2);
+    auto const [it, replaced] = map.replace_key(map.begin() + 1, std::move(key));
+    REQUIRE(!replaced);
+    REQUIRE(it == map.begin());
+    REQUIRE(key != nullptr); // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
+    REQUIRE(map.find(key) == it);
 }
