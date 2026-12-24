@@ -881,7 +881,9 @@ throws `std::logic_error`, after which the table is unusable.
 counter on it and duplicate keys. `verify_level::full` checks every value, which also proves the
 index points at each value exactly once; `verify_level::spot` checks 16 values spread over the
 table, which is enough to catch a different hasher or seed, and touches 16 groups. Neither finds a
-counter that is too high, which makes a miss walk further and changes no answer.
+counter that is too high, which makes a miss walk further and changes no answer, nor one that is too
+low and not yet zero: every lookup is still right then, but in an owning table a later erase can
+bring it to zero, and another key is no longer found.
 
 `trust::unchecked` skips the check, so bytes that fail it can make a view read out of bounds.
 

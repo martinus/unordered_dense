@@ -5586,7 +5586,8 @@ public:
     // counter the path depends on, and duplicate keys. `full` checks every value, which also makes
     // the index a bijection onto the values; `spot` checks 16 values spread evenly over the table,
     // enough to catch a wrong hasher or seed, touching 16 groups of a lazily paged index. Neither
-    // finds a counter that is too high: that lengthens a miss and changes no answer.
+    // finds a counter that is too high: that lengthens a miss and changes no answer. Nor one that is
+    // too low but not zero: no lookup is wrong yet, but the erase that brings it to zero loses a key.
     [[nodiscard]] auto verify(verify_level level = verify_level::spot) const -> bool {
         auto const n = m_values.size();
         auto consistent = [&](std::size_t i) -> bool {
