@@ -34,7 +34,12 @@ scripts/fuzz_afl.py run|sweep|minimize [target]
 ```
 `fuzz_group_index` hashes with the identity and is the only target that reaches the index's own
 structure (it re-finds the unbounded miss, which a review found). `data/fuzz/fuzz_group_index/cb8d5c38…` is the hang input;
-coverage minimization drops it — put it back. `afl-fuzz` needs `core_pattern` not piped.
+coverage minimization drops it — put it back. The same goes for `data/fuzz/fuzz_faults/9364859d…` and `c565c6ea…`:
+they add no coverage, and are the only two that notice a missing recovery in the move assignment and in `replace_key()`. `afl-fuzz` needs `core_pattern` not piped.
+`fuzz_faults` throws at the n-th allocation, hash, copy, ... of an operation: run it after a change to a `catch` block or
+to what an operation does in which order. **Plant a bug before you believe a clean run**: a target whose maps stayed
+too small to grow missed one in 350000 runs. A new target also goes into `ALL_TARGETS` in `scripts/fuzz_afl.py` and both
+lists of `fuzz.yml` (`fuzz_index_view` was missing there for months).
 A new target needs two or more corpus files before the suite passes: fuzz, then `-merge=1 data/fuzz/<t> scratch`.
 `-fork=N` crashed libFuzzer's *parent* (SEGV at a low address, `crash: 0`) on `fuzz_index_view`; use
 `-jobs=16 -workers=16`. ASan misses a read inside a vector's capacity: also fuzz from
