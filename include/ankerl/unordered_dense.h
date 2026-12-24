@@ -5570,7 +5570,8 @@ public:
     // index() and values(). Only for a value container whose data() points at its values in one
     // array: a segmented_vector has none.
     template <bool V = !is_view_v && has_contiguous_values_v, std::enable_if_t<V, bool> = true>
-    [[nodiscard]] auto view() const noexcept -> view_type {
+    [[nodiscard]] auto view() const
+        noexcept(std::is_nothrow_copy_constructible_v<Hash> && std::is_nothrow_copy_constructible_v<KeyEqual>) -> view_type {
         return view_type(
             detail::view_container<value_type>(m_values.data(), m_values.size()), index(), trust::unchecked, m_hash, m_equal);
     }

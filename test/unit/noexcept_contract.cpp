@@ -117,6 +117,16 @@ TEST_CASE("noexcept_of_pair_and_tuple_hash") {
     REQUIRE(tuple_set.empty());
 }
 
+// view() copies the hash, and was noexcept whatever the hash said: std::terminate
+TEST_CASE("view_with_a_hash_that_throws") {
+    static_assert(noexcept(std::declval<plain_map const&>().view()));
+    static_assert(!noexcept(std::declval<map_with_copy_only_hash const&>().view()));
+    auto const map = map_with_copy_only_hash();
+    copy_only_hash::s_armed = true;
+    REQUIRE_THROWS_AS((void)map.view(), std::runtime_error);
+    copy_only_hash::s_armed = false;
+}
+
 TEST_CASE("move_construction_with_a_hash_that_throws") {
     auto source = map_with_copy_only_hash();
     for (int i = 0; i < 1000; ++i) {
