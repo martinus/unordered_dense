@@ -4657,7 +4657,10 @@ public:
         return insert(std::move(value)).first;
     }
 
-    template <class P, std::enable_if_t<std::is_constructible_v<value_type, P&&>, bool> = true>
+    // Two iterators are a range, also for a value_type that can be made from an iterator, as std::any can.
+    template <class P,
+              std::enable_if_t<std::is_constructible_v<value_type, P&&> && !std::is_same_v<std::decay_t<P>, const_iterator>,
+                               bool> = true>
     ANKERL_UNORDERED_DENSE_FORCEINLINE auto insert(const_iterator /*hint*/, P&& value) -> iterator {
         return insert(std::forward<P>(value)).first;
     }
