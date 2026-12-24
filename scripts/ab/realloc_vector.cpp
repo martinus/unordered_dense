@@ -1,6 +1,6 @@
 // Growing the value container with realloc instead of allocate-move-free (#391).
 //
-//   realloc_vector <buildfree|rss> <base> [ops]
+//   realloc_vector <buildfree|rss|maxlat> <base> [ops]
 //
 // One variant per binary, picked by three macros, so that no two variants share a code layout or
 // an allocator state:
@@ -11,7 +11,10 @@
 //   UDM_RV_VARIANT  0: map (std::vector), 1: realloc_map (realloc_vector as AllocatorOrContainer),
 //                   2: segmented_map (4096 byte segments), 3: map whose value vector is reserved
 //                   to the final size before the build (replace() with an empty reserved vector),
-//                   the ceiling of anything that only changes how the values grow
+//                   the ceiling of anything that only changes how the values grow,
+//                   4: map on boost::container::virtual_vector (joaquintides/virtual_vector, not
+//                   yet in Boost; realloc_vector.sh's AB_VIRTUAL_VECTOR says where), address
+//                   space for 2^30 values reserved up front and committed as the vector doubles
 //   UDM_RV_TAME     1: workloads::tame_allocator() (mmap threshold 64 MB), 0: glibc's defaults,
 //                   where the dynamic mmap threshold puts every growing vector past 128 KB on mmap
 //                   and realloc becomes mremap
@@ -28,6 +31,11 @@
 
 #include <ankerl/realloc_vector.h>
 
+#if UDM_RV_VARIANT == 4
+#    include <boost/container/virtual_vector.hpp>
+#endif
+
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -67,8 +75,25 @@ using one_val = std::size_t;
 using pair_t = std::pair<one_key, one_val>;
 static_assert(UDM_RV_KIND == 1 || UDM_RV_KIND == 3 || ud::is_trivially_relocatable_v<pair_t>);
 
+#if UDM_RV_VARIANT == 4
+// The map default-constructs its container, or builds it from an allocator; virtual_vector has
+// neither constructor, as it needs its maximum capacity. 2^30 values is 16 GB or 72 GB of address
+// space, far above any size run here, and reserving it costs one mmap whatever its size.
+template <class T>
+struct virtual_values : boost::container::virtual_vector<T> {
+    using base = boost::container::virtual_vector<T>;
+    static constexpr std::size_t max_capacity = std::size_t{1} << 30U;
+    virtual_values()
+        : base(max_capacity) {}
+    explicit virtual_values(typename base::allocator_type const& a)
+        : base(max_capacity, a) {}
+};
+#endif
+
 #if UDM_RV_VARIANT == 1
 using raw_map = ud::realloc_map<one_key, one_val>;
+#elif UDM_RV_VARIANT == 4
+using raw_map = ud::map<one_key, one_val, ud::hash<one_key>, std::equal_to<one_key>, virtual_values<pair_t>>;
 #elif UDM_RV_VARIANT == 2
 using raw_map = ud::segmented_map<one_key, one_val>;
 #else
@@ -97,12 +122,43 @@ ANKERL_UNORDERED_DENSE_NOINLINE void build_one(map_t& m, pools<one_key> const& p
     fill(m, p);
 }
 
-// ns per entry at one size, or bytes per entry for `rss`. One discarded round first: the first
-// size of an octave otherwise pays the process's first touch of every page (bench_readme.cpp).
+// The slowest single insert of one build, in microseconds: every insert timed on its own, so the
+// clock's cost is in every one of them and the maximum is the growth's spike (the index doubling,
+// the values relocating or committing). `reserved` grows only its index, so its maximum is the
+// index's share.
+ANKERL_UNORDERED_DENSE_NOINLINE auto build_one_maxlat(map_t& m, pools<one_key> const& p) -> double {
+#if UDM_RV_VARIANT == 3
+    auto v = std::vector<pair_t>();
+    v.reserve(p.present.size());
+    m.m.replace(std::move(v));
+#endif
+    auto worst = clock_t_::duration::zero();
+    for (auto const& k : p.present) {
+        auto const t0 = clock_t_::now();
+        m.insert(k, 1);
+        auto const dt = clock_t_::now() - t0;
+        worst = dt > worst ? dt : worst;
+    }
+    return std::chrono::duration<double, std::micro>(worst).count();
+}
+
+// ns per entry at one size, bytes per entry for `rss`, or for `maxlat` the median over the builds
+// of each build's slowest insert in microseconds. One discarded round first: the first size of an
+// octave otherwise pays the process's first touch of every page (bench_readme.cpp).
 auto one_size(std::string const& work, std::size_t n, std::size_t target_ops) -> double {
     auto p = pools<one_key>(n);
 
     auto once = [&]() -> double {
+        if (work == "maxlat") {
+            auto const builds = std::max<std::size_t>(5, std::min<std::size_t>(21, target_ops / n + 1)) | 1U;
+            auto worst = std::vector<double>();
+            for (std::size_t i = 0; i < builds; ++i) {
+                auto m = map_t();
+                worst.push_back(build_one_maxlat(m, p));
+            }
+            std::sort(worst.begin(), worst.end());
+            return worst[worst.size() / 2];
+        }
         if (work == "rss") {
             return max_rss::of([&] {
                        auto m = map_t();
@@ -124,8 +180,8 @@ auto one_size(std::string const& work, std::size_t n, std::size_t target_ops) ->
         return static_cast<double>((t1 - t0).count()) / static_cast<double>(builds * n);
     };
 
-    if (work == "rss") {
-        return once();
+    if (work != "buildfree") {
+        return once(); // rss is deterministic, maxlat already takes the median of several builds
     }
     once();
     return once();
@@ -138,11 +194,11 @@ auto main(int argc, char** argv) -> int {
         workloads::tame_allocator();
     }
     if (argc < 3) {
-        std::printf("usage: %s <buildfree|rss> <base> [ops]\n", argv[0]);
+        std::printf("usage: %s <buildfree|rss|maxlat> <base> [ops]\n", argv[0]);
         return 1;
     }
     auto const work = std::string(argv[1]);
-    if (work != "buildfree" && work != "rss") {
+    if (work != "buildfree" && work != "rss" && work != "maxlat") {
         std::fprintf(stderr, "unknown workload %s\n", work.c_str());
         return 2;
     }

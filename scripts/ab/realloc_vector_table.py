@@ -29,7 +29,7 @@ for kind, alloc, work, base in sorted(keys, key=lambda k: (k[2], k[0], k[1], k[3
     if not vec:
         continue
     cells = []
-    for v in ("realloc", "reserved", "segmented"):
+    for v in ("realloc", "reserved", "segmented", "virtual"):
         xs = data.get((kind, alloc, work, base, v))
         if not xs:
             continue
