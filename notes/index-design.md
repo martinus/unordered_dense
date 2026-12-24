@@ -161,6 +161,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [`replace()` + `extract()` as the way to unique a vector, and the duplicate rate that turns it over](#replace--extract-as-the-way-to-unique-a-vector-and-the-duplicate-rate-that-turns-it-over) · 2026-09-13 · info
   - [Loading a map from its values and its index: an owning load is 3-17x faster than building at 1M-64M entries and a view costs 0.85 ns per entry to check, but the slot check is most of an owning load, so the owning constructor takes `trust` too](#loading-a-map-from-its-values-and-its-index-an-owning-load-is-3-17x-faster-than-building-at-1m-64m-entries-and-a-view-costs-085-ns-per-entry-to-check-but-the-slot-check-is-most-of-an-owning-load-so-the-owning-constructor-takes-trust-too) · 2026-10-02 · kept
   - [`merge()` makes room before it takes an element: 0.98-1.03 of the instructions](#merge-makes-room-before-it-takes-an-element-098-103-of-the-instructions) · 2026-12-22 · kept
+  - [`merge()` out of a sparse source resets the source's whole index: 109 us to take one entry from a table reserved for a million, 40 to 150 ns from one that fits](#merge-out-of-a-sparse-source-resets-the-sources-whole-index-109-us-to-take-one-entry-from-a-table-reserved-for-a-million-40-to-150-ns-from-one-that-fits) · 2026-12-24 · open
 - [The hash function](#the-hash-function)
   - [The string hash restructured: independent blocks from 17 to 144 bytes](#the-string-hash-restructured-independent-blocks-from-17-to-144-bytes) · 2026-09-06 · kept
   - [The last structural lever on the hash, taken and found to weigh nothing](#the-last-structural-lever-on-the-hash-taken-and-found-to-weigh-nothing) · 2026-09-07 · rejected
@@ -3485,7 +3486,7 @@ The bulk paths `replace()`, `merge()`, `insert(first, last)` and `visit()`, and 
 
 - `replace()`'s ring is gated on `index_bytes > 256 KiB` (`pipeline_min_index_bytes`): geomean 0.9081 over 28 cells, worst cell 1.163. Its payoff depends on the duplicate rate (1.5x with none, 16% slower with a quarter, at 352 KiB). See [`replace()`'s gate was re-measured on a fixed harness and kept](#replaces-gate-was-re-measured-on-a-fixed-harness-and-kept-and-the-harness-is-the-finding).
 - `replace()`'s loops hold iterator cursors and ask `size()` rather than hold `last` (a fourth live value cost 3.5% cycles). See [`replace()`'s two loops walk with cursors too](#replaces-two-loops-walk-with-cursors-too-and-one-cursor-too-many-is-slower-than-none).
-- `merge()` compacts the source and rebuilds its index once: 1.8x to 2.4x over a caller's `try_emplace` + `erase` loop, 5 to 8% behind only for a small table at 90% overlap. Gate `merge_min_index_bytes` = 1 MiB; `reserve(size() + source.size())` declined. See [`merge()`, and why it is not the loop the caller would write](#merge-and-why-it-is-not-the-loop-the-caller-would-write).
+- `merge()` compacts the source and rebuilds its index once: 1.8x to 2.4x over a caller's `try_emplace` + `erase` loop, 5 to 8% behind only for a small table at 90% overlap. Gate `merge_min_index_bytes` = 1 MiB; `reserve(size() + source.size())` declined. See [`merge()`, and why it is not the loop the caller would write](#merge-and-why-it-is-not-the-loop-the-caller-would-write). Open: a source with few entries in a large index pays for the whole index, see [`merge()` out of a sparse source](#merge-out-of-a-sparse-source-resets-the-sources-whole-index-109-us-to-take-one-entry-from-a-table-reserved-for-a-million-40-to-150-ns-from-one-that-fits).
 - Range insert sizing (#248) declined at 2x: every version is a heuristic about caller data. See [`insert(first, last)` sizing the table from the range](#insertfirst-last-sizing-the-table-from-the-range-built-measured-declined).
 - The range insert and bulk visit rings have no gate (#247). See [The other two pipelines do not want the cache gate](#the-other-two-pipelines-do-not-want-the-cache-gate-and-the-gates-own-footprint-model-was-wrong).
 - Chunk when an element has two dependent accesses, stream when it has one: `visit()` chunks, the rehash streams. See [Chunks or a sliding ring](#chunks-or-a-sliding-ring-the-rehash-and-the-bulk-visit-want-opposite-answers-and-the-reason-generalises).
@@ -3892,6 +3893,27 @@ A failed allocation lost the element being moved: `place_element_at` appends the
 | string, clang / gcc | 0.997 / 1.026 | 0.983 / 1.011 |
 
 `replace()`, whose second half became a function of its own in the same change, reads 1.000 in all eight cells. Times were not taken.
+
+### `merge()` out of a sparse source resets the source's whole index: 109 us to take one entry from a table reserved for a million, 40 to 150 ns from one that fits
+
+*2026-12-24 · open · Ryzen 9 7950X, clang 22 and gcc 16, `scripts/ab/merge_sparse_source.cpp`, pinned to core 2, THP madvise, medians of 101 to 1001 rounds, `51fec2d`*
+
+`merge()` rebuilds the source's index once when it took at least one element (`drop_tail_and_reindex`), and starts that with `clear_buckets()`, which writes every group. That is right for a source that is about as large as its index. A source that shrank, or was reserved for more than it holds, pays for the largest size it had, as `clear()` did before `clear_mode::sparse` (#381).
+
+`map<uint64_t, uint64_t>`, clang, ns per `merge()`; gcc is within 25% in every cell of half a microsecond and more:
+
+| entries held | taken | not reserved | reserved for 10000 | 100000 | 1000000 | 4000000 |
+|---|---|---|---|---|---|---|
+| 2 | 0 | 30 | 30 | 30 | 40 | 40 |
+| 2 | 1 | 40 | 730 | 6110 | 109010 | 843301 |
+| 16 | 1 | 150 | 780 | 6180 | 108571 | 856221 |
+| 16 | 16 | 90 | 800 | 6160 | 108130 | 860271 |
+| 1000 | 0 | 2500 | 2460 | 2520 | 2490 | 2710 |
+| 1000 | 1 | 4550 | 5240 | 10810 | 112430 | 855851 |
+
+`clear(clear_mode::sparse)` on the same sources takes 20 to 60 ns for 2 and 16 entries at every size, and 2.1 us for 1000 at a million and more.
+
+**What this says and does not say.** The cost is that of the source's index and has nothing to do with what is merged; with nothing taken there is none. Nothing was built. The obvious candidate is `clear_slots_of_values()` in place of `clear_buckets()` under the same rule, called before the first element is taken: it hashes the keys, so it cannot run once one has been moved out. The common merge, a dense source, does not get faster from it.
 
 ## The hash function
 
