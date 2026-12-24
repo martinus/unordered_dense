@@ -5,9 +5,9 @@
      void dealloc() {
          auto ba = Allocator(m_blocks.get_allocator());
 -        for (auto it = m_blocks.rbegin(); it != m_blocks.rend(); ++it) {
--            std::allocator_traits<Allocator>::deallocate(ba, *it, num_elements_in_block);
+-            std::allocator_traits<Allocator>::deallocate(ba, *it, layout::num_elements);
 +        for (auto ptr : m_blocks) {
-+            std::allocator_traits<Allocator>::deallocate(ba, ptr, num_elements_in_block);
++            std::allocator_traits<Allocator>::deallocate(ba, ptr, layout::num_elements);
          }
      }
  

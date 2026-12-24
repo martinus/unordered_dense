@@ -1137,16 +1137,24 @@ private:
     // Calculates the maximum number for x in  (s << x) <= max_val
     static constexpr auto num_bits_closest(std::size_t max_val, std::size_t s) -> std::size_t {
         auto f = std::size_t{0};
-        while (s << (f + 1) <= max_val) {
+        while ((max_val >> f) / 2 >= s) { // s << (f + 1) could shift past the top bit
             ++f;
         }
         return f;
     }
 
     using self_t = segmented_vector<T, Allocator, MaxSegmentSizeBytes>;
-    static constexpr auto num_bits = num_bits_closest(MaxSegmentSizeBytes, sizeof(T));
-    static constexpr auto num_elements_in_block = 1U << num_bits;
-    static constexpr auto mask = num_elements_in_block - 1U;
+
+    // A template of its own, so that sizeof(T) is not asked for before a member function needs it: T is still
+    // incomplete when this class is instantiated in struct node { segmented_map<int, node> m_children; }. As
+    // members of the class, clang evaluated them then if they were `auto`, and MSVC does so whatever their type.
+    template <typename U>
+    struct block_layout {
+        static constexpr std::size_t num_bits = num_bits_closest(MaxSegmentSizeBytes, sizeof(U));
+        static constexpr std::size_t num_elements = std::size_t{1} << num_bits;
+        static constexpr std::size_t mask = num_elements - 1U;
+    };
+    using layout = block_layout<T>;
 
     /**
      * Iterator class doubles as const_iterator and iterator
@@ -1245,7 +1253,7 @@ private:
         }
 
         constexpr auto operator*() const noexcept -> reference {
-            return m_data[m_idx >> num_bits][m_idx & mask];
+            return m_data[m_idx >> layout::num_bits][m_idx & layout::mask];
         }
 
         [[nodiscard]] constexpr auto operator[](difference_type diff) const noexcept -> reference {
@@ -1253,7 +1261,7 @@ private:
         }
 
         constexpr auto operator->() const noexcept -> pointer {
-            return std::addressof(m_data[m_idx >> num_bits][m_idx & mask]);
+            return std::addressof(m_data[m_idx >> layout::num_bits][m_idx & layout::mask]);
         }
 
         template <bool O>
@@ -1306,7 +1314,7 @@ private:
         if (m_blocks.size() == m_blocks.capacity()) {
             m_blocks.reserve((std::max)(std::size_t{1}, m_blocks.capacity() * 2));
         }
-        pointer block = std::allocator_traits<Allocator>::allocate(ba, num_elements_in_block);
+        pointer block = std::allocator_traits<Allocator>::allocate(ba, layout::num_elements);
         m_blocks.push_back(block);
     }
 
@@ -1330,12 +1338,12 @@ private:
     void dealloc() {
         auto ba = Allocator(m_blocks.get_allocator());
         for (auto it = m_blocks.rbegin(); it != m_blocks.rend(); ++it) {
-            std::allocator_traits<Allocator>::deallocate(ba, *it, num_elements_in_block);
+            std::allocator_traits<Allocator>::deallocate(ba, *it, layout::num_elements);
         }
     }
 
     [[nodiscard]] static constexpr auto calc_num_blocks_for_capacity(std::size_t capacity) {
-        return (capacity + num_elements_in_block - 1U) / num_elements_in_block;
+        return (capacity + layout::num_elements - 1U) / layout::num_elements;
     }
 
     // Destroys the elements from new_size on, last first, and dealloc() frees the last block first:
@@ -1459,16 +1467,16 @@ public:
     }
 
     [[nodiscard]] constexpr auto capacity() const -> std::size_t {
-        return m_blocks.size() * num_elements_in_block;
+        return m_blocks.size() * layout::num_elements;
     }
 
     // Indexing is highly performance critical
     [[nodiscard]] constexpr auto operator[](std::size_t i) const noexcept -> T const& {
-        return m_blocks[i >> num_bits][i & mask];
+        return m_blocks[i >> layout::num_bits][i & layout::mask];
     }
 
     [[nodiscard]] constexpr auto operator[](std::size_t i) noexcept -> T& {
-        return m_blocks[i >> num_bits][i & mask];
+        return m_blocks[i >> layout::num_bits][i & layout::mask];
     }
 
     [[nodiscard]] constexpr auto begin() -> iterator {
@@ -1511,7 +1519,8 @@ public:
         // More than the address space holds is the length_error of std::vector, before anything is allocated. The
         // number of blocks alone does not show it: it wraps around to 0, and in 32 bit it can be one that fits.
         constexpr auto size_max = (std::numeric_limits<std::size_t>::max)();
-        m_blocks.reserve(new_capacity > size_max / sizeof(T) - mask ? size_max : calc_num_blocks_for_capacity(new_capacity));
+        m_blocks.reserve(new_capacity > size_max / sizeof(T) - layout::mask ? size_max
+                                                                            : calc_num_blocks_for_capacity(new_capacity));
         while (new_capacity > capacity()) {
             increase_capacity();
         }
@@ -1586,7 +1595,7 @@ public:
         auto ba = Allocator(m_blocks.get_allocator());
         auto num_blocks_required = calc_num_blocks_for_capacity(m_size);
         while (m_blocks.size() > num_blocks_required) {
-            std::allocator_traits<Allocator>::deallocate(ba, m_blocks.back(), num_elements_in_block);
+            std::allocator_traits<Allocator>::deallocate(ba, m_blocks.back(), layout::num_elements);
             m_blocks.pop_back();
         }
         m_blocks.shrink_to_fit();
