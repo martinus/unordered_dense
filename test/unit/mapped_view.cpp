@@ -44,6 +44,11 @@ static_assert(!mv_view_on_rvalue<ud::mapped_view<mv_view_t>>::value);
 static_assert(std::is_same_v<decltype(std::declval<ud::mapped_view<mv_view_t> const&>().view()), mv_view_t const&>);
 static_assert(!std::is_copy_constructible_v<ud::mapped_view<mv_view_t>>);
 static_assert(std::is_nothrow_move_constructible_v<ud::mapped_view<mv_view_t>>);
+struct mv_hash_move_throws : ud::hash<int> {
+    mv_hash_move_throws() = default;
+    mv_hash_move_throws(mv_hash_move_throws const& /*other*/) {} // NOLINT(modernize-use-equals-default)
+};
+static_assert(!std::is_nothrow_move_constructible_v<ud::mapped_view<ud::map_view<int, int, mv_hash_move_throws>>>);
 static_assert(!std::is_move_assignable_v<ud::mapped_view<mv_view_t>>);
 static_assert(std::is_nothrow_move_assignable_v<ud::mapped_file>);
 static_assert(!std::is_copy_constructible_v<ud::mapped_file>);

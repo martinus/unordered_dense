@@ -366,7 +366,7 @@ public:
 
     mapped_view(mapped_view const&) = delete;
     auto operator=(mapped_view const&) -> mapped_view& = delete;
-    mapped_view(mapped_view&&) noexcept = default;
+    mapped_view(mapped_view&&) = default;
     auto operator=(mapped_view&&) -> mapped_view& = delete; // as a map_view: it is read only
     ~mapped_view() = default;
 
