@@ -99,8 +99,8 @@ it before and after a timed run and keep both outputs with the numbers.
 **`AB_BUILD`.** These scripts stop when it is unset: `clear_sparse.sh`, `drift_variants.sh`,
 `erase_bulk.sh`, `find_segmented.sh`, `index_load.sh`, `load_factor.sh`, `mapped_view.sh`,
 `probe_sequence.sh` (`time` and `score`), `realloc_vector.sh`, `redpanda_lb.sh`,
-`segment_size.sh`, `small_hits.sh`, `small_maps.sh`, `teardown_order.sh` and
-`try_emplace_hit.sh`. Every other script falls back to `mktemp -d`, which lands on `/tmp`.
+`segment_size.sh`, `small_hits.sh`, `small_maps.sh`, `teardown_order.sh`,
+`try_emplace_hit.sh` and `virtual_vector.sh`. Every other script falls back to `mktemp -d`, which lands on `/tmp`.
 `shape_search/run.sh` uses `SS` instead.
 
 **`AB_CORE`.** The scripts do not agree on what an unset `AB_CORE` means:
@@ -108,7 +108,7 @@ it before and after a timed run and keep both outputs with the numbers.
 | unset `AB_CORE` | scripts |
 |---|---|
 | pins to core 2 | `caller_corpus.sh`, `clear_sparse.sh`, `drift_variants.sh`, `find_segmented.sh`, `hash_others.sh`, `load_factor.sh`, `redpanda_lb.sh`, `shape_search/run.sh`, `small_hits.sh`, `small_maps.sh`, `teardown_order.sh`, `try_emplace_hit.sh` |
-| pins nothing | `back_pointer.sh`, `bench_readme.sh`, `erase_bulk.sh`, `huge_pages.sh`, `index_load.sh`, `mapped_view.sh`, `maps_one.sh`, `perwl.sh`, `place_inline.sh`, `prefetch_index.sh`, `prefetch_lines.sh`, `probe_sequence.sh`, `realloc_vector.sh`, `rehash_size.sh`, `same_binary.sh`, `segment_size.sh`, `value_prefetch.sh` |
+| pins nothing | `back_pointer.sh`, `bench_readme.sh`, `erase_bulk.sh`, `huge_pages.sh`, `index_load.sh`, `mapped_view.sh`, `maps_one.sh`, `perwl.sh`, `place_inline.sh`, `prefetch_index.sh`, `prefetch_lines.sh`, `probe_sequence.sh`, `realloc_vector.sh`, `rehash_size.sh`, `same_binary.sh`, `segment_size.sh`, `value_prefetch.sh`, `virtual_vector.sh` |
 | not read | `alloc_timeline.sh`, `maps.sh`, `move_home.sh`, `probe_length.sh`, `run.sh`, `solo.sh`, `window.sh`; `regen.sh` takes `-o CORE` (default 2) |
 
 So set it every time, and to the same core.
@@ -1158,6 +1158,7 @@ number. Runtimes are on the 7950X unless noted; "-" means the script does not sa
 | `index_load.sh` | loading a map from its values and its index | #299 | ~12 min per compiler | `-n 10000 -r 1` |
 | `mapped_view.sh` | a `map_view` over a mapped file | #301 | ~25 min per compiler | `-n 100000 -r 1` |
 | `realloc_vector.sh` | a value container that grows with realloc | #391 | ~8 min + ~8 at 16M | `-b 1000 -r 1 -o 10000` |
+| `virtual_vector.sh` | `push_back` into a bare vector: `std::vector`, `realloc_vector`, `boost::container::virtual_vector`, reserved | - | ~15 min a round per compiler | `-b 1000 -r 1 -o 10000` |
 | `huge_pages.sh` | the huge page allocator against `std::allocator` | #231 | - | - |
 | `prefetch_lines.sh` | which lines of a block to prefetch | #252 | - | - |
 | `small_hits.sh` | hits in tables of 1000 to 16000 entries, across releases | #346 | - | - |
@@ -1251,7 +1252,7 @@ with `-n 100000 -r 1`. The numbers are in `notes/index-design.md`, "A map_view o
 
 ### A value container that grows with realloc (#391)
 
-    AB_CORE=2 AB_BUILD=/home/martinus/gra/x scripts/ab/realloc_vector.sh [-c clang++] [-k u64,big,str,vec] [-a glibc,tame] [-b 250000,1000000,4000000,16000000] [-w buildfree,rss] [-r rounds] [-o ops per cell] [-v regex] [-R rev]
+    AB_CORE=2 AB_BUILD=/home/martinus/gra/x scripts/ab/realloc_vector.sh [-c clang++] [-k u64,big,str,vec] [-a glibc,tame] [-b 250000,1000000,4000000,16000000] [-w buildfree,rss,maxlat] [-r rounds] [-o ops per cell] [-v regex] [-R rev]
     python3 scripts/ab/realloc_vector_table.py out.txt
 
 One binary per (element, malloc setting, variant): `vector` (the plain map), `realloc`
@@ -1266,7 +1267,10 @@ libstdc++'s cannot relocate). `-a` picks the malloc settings: `glibc` leaves the
 what a program gets, and makes every growing block past 128 KB an mmap that realloc grows by
 mremap; `tame` is the `tame_allocator()` every other harness here uses (mmap threshold 64 MB). The
 workloads are a build + destroy inside the clock and the peak RSS of one build in a forked child,
-both an octave geomean of five sizes. The table script prints every variant as a ratio to `vector`.
+both an octave geomean of five sizes. `maxlat` is the slowest single insert of one build in
+microseconds, the median over 5 to 21 builds. `AB_VIRTUAL_VECTOR=<include dirs, colon-separated>`
+adds the variant `virtual`, a map on `boost::container::virtual_vector`; the script's header says
+which three repositories it needs. The table script prints every variant as a ratio to `vector`.
 Three rounds of all 16 binaries at 250000, 1M and 4M take ~8 minutes, one round at 16M ~8 more;
 `-v 'vector|realloc'` halves both. Smoke with `-b 1000 -r 1 -o 10000`. The numbers are in
 `notes/index-design.md`, "A value container that grows with realloc".

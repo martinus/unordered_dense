@@ -8,11 +8,16 @@
 # kind: u64 (16 byte pair), big (72), str (string keys), vec (a std::vector<int> per value).
 # alloc: glibc (defaults) or tame (mmap threshold 64 MB).
 # variant: vector, realloc, segmented, reserved, and with -R <rev> realloc_base: realloc against
-# that revision's include/ (for a change to which types the container relocates).
+# that revision's include/ (for a change to which types the container relocates), and with
+# AB_VIRTUAL_VECTOR=<include dirs, colon-separated> virtual: the map on
+# boost::container::virtual_vector. It needs https://github.com/joaquintides/virtual_vector's
+# include/ and, ahead of the system's Boost, boostorg/container's and boostorg/move's develop
+# include/ (f1c8b1d, b6d4400 and 137076b on 2026-12-14: container's next commit renamed a helper
+# virtual_vector uses).
 # AB_EXTRA_FLAGS goes to every compile, e.g. AB_EXTRA_FLAGS=-stdlib=libc++.
 #
 #   AB_CORE=2 AB_BUILD=/home/martinus/gra/x scripts/ab/realloc_vector.sh \
-#       [-c clang++] [-k u64,big] [-a glibc,tame] [-b 250000,1000000,4000000,16000000] [-w buildfree,rss]
+#       [-c clang++] [-k u64,big] [-a glibc,tame] [-b 250000,1000000,4000000,16000000] [-w buildfree,rss,maxlat]
 #       [-r rounds] [-o ops per cell] [-v variant regex] [-R rev]
 #
 # Smoke: -b 1000 -r 1 -o 10000.
@@ -56,9 +61,14 @@ nbo="$build/nanobench_${cx}_$(printf %s "${AB_EXTRA_FLAGS:-}" | cksum | cut -d" 
 [ -f "$nbo" ] || (cd "$build" && printf '#define ANKERL_NANOBENCH_IMPLEMENT\n#include <third-party/nanobench.h>\n' > nb.cpp && "$cxx" -O2 -DNDEBUG -std=c++20 -w "${extra[@]}" -I"$root/test" -c nb.cpp -o "$nbo")
 
 declare -A kind_id=([u64]=0 [str]=1 [big]=2 [vec]=3) alloc_id=([glibc]=0 [tame]=1)
-declare -A variant_id=([vector]=0 [realloc]=1 [segmented]=2 [reserved]=3 [realloc_base]=1)
+declare -A variant_id=([vector]=0 [realloc]=1 [segmented]=2 [reserved]=3 [realloc_base]=1 [virtual]=4)
 all_variants=(vector realloc segmented reserved)
 [ -n "$base_rev" ] && all_variants+=(realloc_base)
+if [ -n "${AB_VIRTUAL_VECTOR:-}" ]; then
+    all_variants+=(virtual)
+    IFS=: read -r -a vv_dirs <<<"$AB_VIRTUAL_VECTOR"
+    for d in "${vv_dirs[@]}"; do common+=(-I"$d"); done
+fi
 variants=()
 for k in "${kind_list[@]}"; do
     for a in "${alloc_list[@]}"; do
