@@ -162,6 +162,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [Loading a map from its values and its index: an owning load is 3-17x faster than building at 1M-64M entries and a view costs 0.85 ns per entry to check, but the slot check is most of an owning load, so the owning constructor takes `trust` too](#loading-a-map-from-its-values-and-its-index-an-owning-load-is-3-17x-faster-than-building-at-1m-64m-entries-and-a-view-costs-085-ns-per-entry-to-check-but-the-slot-check-is-most-of-an-owning-load-so-the-owning-constructor-takes-trust-too) · 2026-10-02 · kept
   - [`merge()` makes room before it takes an element: 0.98-1.03 of the instructions](#merge-makes-room-before-it-takes-an-element-098-103-of-the-instructions) · 2026-12-22 · kept
   - [`merge()` out of a sparse source resets the source's whole index: 109 us to take one entry from a table reserved for a million, 40 to 150 ns from one that fits](#merge-out-of-a-sparse-source-resets-the-sources-whole-index-109-us-to-take-one-entry-from-a-table-reserved-for-a-million-40-to-150-ns-from-one-that-fits) · 2026-12-24 · open
+  - [A sparse merge clears the source at the first miss and skips the full reset (#431)](#a-sparse-merge-clears-the-source-at-the-first-miss-and-skips-the-full-reset-431) · 2026-12-30 · kept
 - [The hash function](#the-hash-function)
   - [The string hash restructured: independent blocks from 17 to 144 bytes](#the-string-hash-restructured-independent-blocks-from-17-to-144-bytes) · 2026-09-06 · kept
   - [The last structural lever on the hash, taken and found to weigh nothing](#the-last-structural-lever-on-the-hash-taken-and-found-to-weigh-nothing) · 2026-09-07 · rejected
@@ -3483,11 +3484,11 @@ What this says and does not say:
 
 The bulk paths `replace()`, `merge()`, `insert(first, last)` and `visit()`, and the lookahead rings and cache gates inside them. A ring pays only once its index is out of cache, and where that happens depends on the rest of the loop and on the caller's duplicate rate, so each gate is fitted on its own loop and swept across sizes. Sizing a table from a range it has not seen is a guess about caller data and was declined even at 2x.
 
-**Where it stands** (as of 2026-10-02)
+**Where it stands** (as of 2026-12-30)
 
 - `replace()`'s ring is gated on `index_bytes > 256 KiB` (`pipeline_min_index_bytes`): geomean 0.9081 over 28 cells, worst cell 1.163. Its payoff depends on the duplicate rate (1.5x with none, 16% slower with a quarter, at 352 KiB). See [`replace()`'s gate was re-measured on a fixed harness and kept](#replaces-gate-was-re-measured-on-a-fixed-harness-and-kept-and-the-harness-is-the-finding).
 - `replace()`'s loops hold iterator cursors and ask `size()` rather than hold `last` (a fourth live value cost 3.5% cycles). See [`replace()`'s two loops walk with cursors too](#replaces-two-loops-walk-with-cursors-too-and-one-cursor-too-many-is-slower-than-none).
-- `merge()` compacts the source and rebuilds its index once: 1.8x to 2.4x over a caller's `try_emplace` + `erase` loop, 5 to 8% behind only for a small table at 90% overlap. Gate `merge_min_index_bytes` = 1 MiB; `reserve(size() + source.size())` declined. See [`merge()`, and why it is not the loop the caller would write](#merge-and-why-it-is-not-the-loop-the-caller-would-write). Open: a source with few entries in a large index pays for the whole index, see [`merge()` out of a sparse source](#merge-out-of-a-sparse-source-resets-the-sources-whole-index-109-us-to-take-one-entry-from-a-table-reserved-for-a-million-40-to-150-ns-from-one-that-fits).
+- `merge()` compacts the source and rebuilds its index once: 1.8x to 2.4x over a caller's `try_emplace` + `erase` loop, 5 to 8% behind only for a small table at 90% overlap. Gate `merge_min_index_bytes` = 1 MiB; `reserve(size() + source.size())` declined. See [`merge()`, and why it is not the loop the caller would write](#merge-and-why-it-is-not-the-loop-the-caller-would-write). Below one entry per 16 groups, see [the sparse merge](#a-sparse-merge-clears-the-source-at-the-first-miss-and-skips-the-full-reset-431) (#431).
 - Range insert sizing (#248) declined at 2x: every version is a heuristic about caller data. See [`insert(first, last)` sizing the table from the range](#insertfirst-last-sizing-the-table-from-the-range-built-measured-declined).
 - The range insert and bulk visit rings have no gate (#247). See [The other two pipelines do not want the cache gate](#the-other-two-pipelines-do-not-want-the-cache-gate-and-the-gates-own-footprint-model-was-wrong).
 - Chunk when an element has two dependent accesses, stream when it has one: `visit()` chunks, the rehash streams. See [Chunks or a sliding ring](#chunks-or-a-sliding-ring-the-rehash-and-the-bulk-visit-want-opposite-answers-and-the-reason-generalises).
@@ -3915,6 +3916,54 @@ A failed allocation lost the element being moved: `place_element_at` appends the
 `clear(clear_mode::sparse)` on the same sources takes 20 to 60 ns for 2 and 16 entries at every size, and 2.1 us for 1000 at a million and more.
 
 **What this says and does not say.** The cost is that of the source's index and has nothing to do with what is merged; with nothing taken there is none. Nothing was built. The obvious candidate is `clear_slots_of_values()` in place of `clear_buckets()` under the same rule, called before the first element is taken: it hashes the keys, so it cannot run once one has been moved out. The common merge, a dense source, does not get faster from it.
+
+**Later (2026-12-30):** Measured the per-entry walk at the first miss, see [the sparse merge](#a-sparse-merge-clears-the-source-at-the-first-miss-and-skips-the-full-reset-431).
+
+### A sparse merge clears the source at the first miss and skips the full reset (#431)
+
+*2026-12-30 · #431 · kept · Ryzen 9 8940HX, Windows, MinGW gcc 16.2 and llvm-mingw clang 23.1, C++17 -O3 -DNDEBUG, pinned to logical CPU 26, 4913e02 vs this change*
+
+At the first key the destination takes, both the key and its source index are still intact. Below one entry per 16 groups, walk the slots then, with the same counter and visit limits as `clear(clear_mode::sparse)`. On a failed walk reset every group. Either way the final rebuild can start placing the survivors immediately. With all hits there is no walk. For a source hash that can throw, buffer the hashes first (8 bytes per entry). Rebuilding a half-cleared index in a catch can throw on the very same key. A nonthrowing hash needs no scratch space.
+
+`scripts/ab/merge_sparse_source.cpp`, one entry taken, ns per merge, medians of 101 or 1001 rounds. The clock steps by 100 ns. A median of zero is shown as <100.
+
+| held | reserved for | gcc main | gcc new | clang main | clang new |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 100,000 | 5,200 | 100 | 5,100 | <100 |
+| 2 | 1,000,000 | 113,800 | 100 | 92,400 | <100 |
+| 2 | 4,000,000 | 2,172,800 | 200 | 2,739,600 | 300 |
+| 16 | 100,000 | 4,700 | 100 | 4,900 | 100 |
+| 16 | 1,000,000 | 92,800 | 200 | 91,800 | 200 |
+| 16 | 4,000,000 | 1,962,600 | 400 | 2,659,900 | 400 |
+| 1000 | 100,000 | 9,200 | 8,700 | 8,700 | 13,700 |
+| 1000 | 1,000,000 | 109,600 | 5,700 | 98,000 | 6,200 |
+| 1000 | 4,000,000 | 2,151,000 | 6,200 | 2,644,600 | 6,800 |
+
+`scripts/ab/merge.cpp`, dense sources, median new/main time over 21 pairs, one header per binary, alternating the order. At 4k, 128 rounds for integers and 64 for strings per process. At 200k, two and one respectively. Lower is faster.
+
+| compiler | key | entries | 0% overlap | 50% | 90% |
+|---|---|---:|---:|---:|---:|
+| gcc | uint64_t | 4,000 | 0.989 | 0.995 | 1.027 |
+| gcc | uint64_t | 200,000 | 0.975 | 1.090 | 1.027 |
+| gcc | string | 4,000 | 1.053 | 0.974 | 0.973 |
+| gcc | string | 200,000 | 1.016 | 0.976 | 0.992 |
+| clang | uint64_t | 4,000 | 1.038 | 0.994 | 0.924 |
+| clang | uint64_t | 200,000 | 1.058 | 1.027 | 0.968 |
+| clang | string | 4,000 | 1.038 | 1.051 | 0.969 |
+| clang | string | 200,000 | 1.018 | 1.011 | 1.016 |
+
+The middle half of the paired ratios straddled 1 in 23 of 24 cells. The exception was clang at 4k integers and 90% overlap, which ran faster. For each median over 1.05 I ran another 31 pairs, 128 rounds per process for strings at 4k and six for integers at 200k.
+
+| compiler | key | entries | overlap | first median | repeat median | repeat ratios, 11th to 21st in order |
+|---|---|---:|---:|---:|---:|---:|
+| gcc | string | 4,000 | 0% | 1.053 | 0.973 | 0.935-1.027 |
+| gcc | uint64_t | 200,000 | 50% | 1.090 | 1.003 | 0.973-1.074 |
+| clang | uint64_t | 200,000 | 0% | 1.058 | 1.013 | 1.000-1.058 |
+| clang | string | 4,000 | 50% | 1.051 | 0.927 | 0.900-1.034 |
+
+At a million reserved and 1000 held, taking one falls from 98-110 us to 5.7-6.2 us. For two or sixteen entries the clock resolves the cost of the full reset but tells little about the cost of the walk itself.
+
+At 100000 reserved the same 1000 entries are above the sparse threshold. The clang time there went from 8.7 to 13.7 us. Repeating that cell alone for 21 alternating pairs gave a median ratio of 1.018, with the baseline itself ranging from 10.5 to 62.3 us. No dense slowdown over 5% repeated. Smaller effects are hard to separate from run-to-run variation on this host.
 
 ## The hash function
 

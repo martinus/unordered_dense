@@ -3286,6 +3286,13 @@ private:
     }
 
     [[nodiscard]] auto clear_slots_of_values_unguarded() -> bool {
+        return clear_slots_of_values_unguarded(m_values, [&](auto const& v) {
+            return mixed_hash(get_key(v));
+        });
+    }
+
+    template <typename Range, typename HashValue>
+    [[nodiscard]] auto clear_slots_of_values_unguarded(Range const& values, HashValue hash_value) -> bool {
         static_assert(!is_view_v, "map_view and set_view are read only");
         // Read before the first fingerprint store, which may alias anything (fill_buckets_from_values
         // says why), and the values are walked with an iterator for the same reason.
@@ -3297,8 +3304,8 @@ private:
         // bounds the walk's visits, not its time.
         auto budget = m_buckets.size();
         value_idx_type value_idx = 0;
-        for (auto const& value : m_values) {
-            auto const mh = mixed_hash(get_key(value));
+        for (auto const& value : values) {
+            auto const mh = hash_value(value);
             auto const word = fingerprint_word(mh);
             auto const counter = word & 7U;
             auto group_idx = static_cast<value_idx_type>(mh >> shifts);
@@ -3823,6 +3830,28 @@ private:
         place_element_at(word, counter, home_idx, std::forward<V>(value));
     }
 
+    // The first miss in merge(). No value has moved yet. A hash that throws here must leave
+    // the source intact: even rebuilding the index in a catch could throw on the very same key.
+    ANKERL_UNORDERED_DENSE_NOINLINE void clear_sparse_for_merge() {
+        if constexpr (hash_is_nothrow()) {
+            if (!clear_slots_of_values()) {
+                clear_buckets();
+            }
+        } else {
+            using alloc = typename std::allocator_traits<allocator_type>::template rebind_alloc<std::uint64_t>;
+            auto hashes = std::vector<std::uint64_t, alloc>(alloc(get_allocator()));
+            hashes.reserve(m_values.size());
+            for (auto const& value : m_values) {
+                hashes.push_back(mixed_hash(get_key(value)));
+            }
+            if (!clear_slots_of_values_unguarded(hashes, [](std::uint64_t mh) {
+                    return mh;
+                })) {
+                clear_buckets();
+            }
+        }
+    }
+
     // Closes the gaps a merge left behind, on the table it took them out of: compacts everything
     // from `from` on down onto `keep`, drops the tail that is now moved-from, and rebuilds the index
     // once over what is left. Called on the *source*, which is why it pairs with
@@ -3832,10 +3861,10 @@ private:
     // try_emplace here, erase(it) there -- repairs the index once per element taken, and each repair
     // is a second hash of the key leaving plus a third of the element the backfill drags into its
     // place. Over a source that mostly does not overlap, that is most of the work.
-    void drop_tail_and_reindex(std::size_t keep) {
+    void drop_tail_and_reindex(std::size_t keep, bool cleared) {
         auto const n = m_values.size();
-        if (keep == n) {
-            // nothing was taken, so the index still describes the values exactly
+        if (keep == n && !cleared) {
+            // nothing was taken and the index is still intact
             return;
         }
         // Counted rather than "while size() > keep": the compaction above does not change the size,
@@ -3846,7 +3875,9 @@ private:
             m_values.pop_back();
         }
         fill_or_reset([&] { // the hash may throw, and the index it had names values that are gone
-            clear_buckets();
+            if (!cleared) {
+                clear_buckets();
+            }
             fill_buckets_from_values();
         });
     }
@@ -3854,7 +3885,7 @@ private:
     // As above for the path that has gaps to close first. Kept apart from it because the walk's
     // normal exit has none by construction, and folding the two would inline a compaction loop that
     // can never run into the merge's hot path.
-    void compact_and_reindex(std::size_t keep, std::size_t from) {
+    void compact_and_reindex(std::size_t keep, std::size_t from, bool cleared) {
         fill_or_reset([&] {
             auto const n = m_values.size();
             for (auto i = from; i < n; ++i, ++keep) {
@@ -3863,7 +3894,7 @@ private:
                 }
             }
         });
-        drop_tail_and_reindex(keep);
+        drop_tail_and_reindex(keep, cleared);
     }
 
     // The engine behind merge(). One pass over the source's values, taking every element whose key
@@ -3898,6 +3929,8 @@ private:
         allocate_buckets_if_none();
         auto& src_values = source.m_values;
         auto const n = src_values.size();
+        auto sparse = n < source.m_buckets.size() / clear_per_entry_groups;
+        auto cleared = false;
         // Three cursors rather than three indices, and it is the same reason fill_buckets_from_values
         // gives at length: placing an element stores a fingerprint, a std::uint8_t store may alias any
         // object at all including the container's own data pointer, so every indexed read after a
@@ -4009,6 +4042,13 @@ private:
                         grow_index();
                         home_idx = group_idx_from_hash(mh);
                     }
+                // Only the first miss: the walk needs every key intact, and all hits need no repair.
+                if (ANKERL_UNORDERED_DENSE_UNLIKELY(sparse))
+                    ANKERL_UNORDERED_DENSE_UNLIKELY_ATTR {
+                        source.clear_sparse_for_merge();
+                        cleared = true;
+                        sparse = false;
+                    }
                 // Every value container allocates before it takes the value, or gives it back. So a
                 // throw that is not from the value's own move leaves the element where it is.
                 if constexpr (!std::is_nothrow_move_constructible_v<value_type>) {
@@ -4037,13 +4077,14 @@ private:
                 // the source is a container the caller still owns and did not hand over. Putting it
                 // back together is what keeps the throw at the basic guarantee instead of leaving a
                 // map whose next lookup reads an index into elements that have gone.
-                source.compact_and_reindex(static_cast<std::size_t>(write - first), static_cast<std::size_t>(read - first));
+                source.compact_and_reindex(
+                    static_cast<std::size_t>(write - first), static_cast<std::size_t>(read - first), cleared);
                 throw;
             }
         } else {
             walk_either();
         }
-        source.drop_tail_and_reindex(static_cast<std::size_t>(write - first));
+        source.drop_tail_and_reindex(static_cast<std::size_t>(write - first), cleared);
     }
 
     template <typename K, typename... Args>

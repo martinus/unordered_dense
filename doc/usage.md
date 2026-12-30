@@ -487,6 +487,8 @@ Two things differ from `std::unordered_map::merge`, and both follow from the ele
 
 `a.merge(a)` has no effect. If an operation throws - a hash, a key comparison, or an element's move - both containers are left valid and usable, `source` keeps everything not yet taken, and the one element that was being moved at the time may be lost. A hash that throws in the very last step, where the index of `source` is rebuilt over what stays there, leaves `source` empty.
 
+When `source` holds fewer than one entry per 16 groups, the first key to move triggers a sparse clear of its index, as in `clear(clear_mode::sparse)`. This hashes the source keys before moving any of them. If the source hash can throw, the hashes are buffered first (one 64-bit word per entry, using the source allocator), so a failure here leaves all entries in place. If every key is already present, the source index is untouched.
+
 `merge` is worth using over the loop it replaces: about **2x** when the two maps mostly do not overlap, which is what a merge is usually for.
 
 ## Taking the duplicates out of a vector
