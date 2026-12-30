@@ -2,6 +2,7 @@
 
 #include <app/doctest.h>
 #include <app/hashers.h>
+#include <app/steered_keys.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -9,7 +10,6 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -521,11 +521,6 @@ TEST_CASE("merge_survives_a_throwing_key_compare") {
 
 namespace {
 
-constexpr std::size_t sparse_k = 16;
-constexpr std::uint64_t sparse_fp = 0x11;
-constexpr std::uint64_t sparse_home = 3;
-constexpr std::uint64_t sparse_overflow = 3;
-
 struct merge_src_counting_hash {
     using is_avalanching = void;
     std::size_t* calls = nullptr;
@@ -552,54 +547,6 @@ struct merge_throwing_hash {
     }
 };
 
-template <typename Map>
-auto sparse_groups(Map const& map) -> std::size_t {
-    return map.bucket_count() / std::tuple_size_v<decltype(Map::bucket_type::m_fingerprints)>;
-}
-
-template <typename Map>
-auto sparse_shift(Map const& map) -> unsigned {
-    auto shift = 64U;
-    for (auto g = sparse_groups(map); g > 1; g /= 2) {
-        --shift;
-    }
-    return shift;
-}
-
-auto sparse_key(unsigned shift, std::uint64_t home, std::uint64_t id, std::uint64_t fp) -> std::uint64_t {
-    return (home << shift) | (id << 8U) | fp;
-}
-
-template <typename Map>
-auto sparse_index_empty(Map const& map) -> bool {
-    auto const idx = map.index();
-    for (std::size_t i = 0; i < idx.size(); ++i) {
-        auto const& b = idx.data()[i];
-        for (auto fp : b.m_fingerprints) {
-            if (fp != 0) {
-                return false;
-            }
-        }
-        for (auto c : b.m_overflows) {
-            if (c != 0) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-auto sparse_fixture(unsigned shift) -> std::vector<std::uint64_t> {
-    auto keys = std::vector<std::uint64_t>();
-    for (std::uint64_t i = 0; i < 16 + sparse_overflow; ++i) {
-        keys.push_back(sparse_key(shift, sparse_home, i, sparse_fp));
-    }
-    for (std::uint64_t i = 0; i < 5; ++i) {
-        keys.push_back(sparse_key(shift, 100 + (i * 7), 50 + i, 0x20 + i));
-    }
-    return keys;
-}
-
 } // namespace
 
 TEST_CASE_MAP("merge_sparse_source", std::uint64_t, std::uint64_t, merge_src_counting_hash) {
@@ -608,10 +555,10 @@ TEST_CASE_MAP("merge_sparse_source", std::uint64_t, std::uint64_t, merge_src_cou
         auto src = map_t(0, merge_src_counting_hash{&calls});
         src.reserve(100000);
         auto const buckets = src.bucket_count();
-        auto const entries = sparse_fixture(sparse_shift(src));
+        auto const entries = test::crowded_keys(test::steered_keys(src));
         auto const held = entries.size();
         auto const kept = held - taken;
-        REQUIRE(held < sparse_groups(src) / sparse_k);
+        REQUIRE(held < test::num_groups(src) / test::clear_per_entry_groups);
 
         auto dest = map_t();
         dest.reserve(held * 4);
@@ -621,7 +568,7 @@ TEST_CASE_MAP("merge_sparse_source", std::uint64_t, std::uint64_t, merge_src_cou
                 REQUIRE(dest.try_emplace(entries[i], 1000 + i).second);
             }
         }
-        REQUIRE(src.index().data()[sparse_home].m_overflows[sparse_fp & 7U] == sparse_overflow);
+        REQUIRE(src.index().data()[test::crowded_home].m_overflows[test::crowded_fp & 7U] == test::crowded_overflowers);
 
         calls = 0;
         dest.merge(src);
@@ -632,7 +579,7 @@ TEST_CASE_MAP("merge_sparse_source", std::uint64_t, std::uint64_t, merge_src_cou
         REQUIRE(dest.verify(ankerl::unordered_dense::verify_level::full));
         REQUIRE(src.verify(ankerl::unordered_dense::verify_level::full));
         if (kept == 0) {
-            REQUIRE(sparse_index_empty(src));
+            REQUIRE(test::index_is_empty(src));
         }
         for (std::size_t i = 0; i < taken; ++i) {
             REQUIRE(src.find(entries[i]) == src.end());
@@ -652,7 +599,7 @@ TEST_CASE("merge_sparse_source_boundary") {
     auto calls = std::size_t{0};
     auto probe = src_t();
     probe.reserve(100000);
-    auto const limit = sparse_groups(probe) / sparse_k;
+    auto const limit = test::num_groups(probe) / test::clear_per_entry_groups;
     for (auto const held : {limit - 1, limit}) {
         auto s = src_t(0, merge_src_counting_hash{&calls});
         s.reserve(100000);
@@ -680,20 +627,20 @@ TEST_CASE_MAP("merge_sparse_source_fallbacks", std::uint64_t, std::uint64_t, mer
         for (bool const take_all : {false, true}) {
             auto src = map_t(0, merge_src_counting_hash{&calls});
             src.reserve(150000);
-            auto const shift = sparse_shift(src);
+            auto const key = test::steered_keys(src);
             auto const held = static_cast<std::size_t>(16 + overflowers);
             auto const taken = take_all ? held : std::size_t{1};
             auto const kept = held - taken;
             auto dest = map_t();
             dest.reserve(held * 2);
             for (std::uint64_t i = 0; i < held; ++i) {
-                auto const k = sparse_key(shift, 0, i, sparse_fp);
+                auto const k = key(0, i, test::crowded_fp);
                 REQUIRE(src.try_emplace(k, i).second);
                 if (i >= taken) {
                     REQUIRE(dest.try_emplace(k, 1000 + i).second);
                 }
             }
-            REQUIRE(src.index().data()[0].m_overflows[sparse_fp & 7U] == overflowers);
+            REQUIRE(src.index().data()[0].m_overflows[test::crowded_fp & 7U] == overflowers);
 
             calls = 0;
             dest.merge(src);
@@ -701,18 +648,18 @@ TEST_CASE_MAP("merge_sparse_source_fallbacks", std::uint64_t, std::uint64_t, mer
             REQUIRE(dest.verify(ankerl::unordered_dense::verify_level::full));
             REQUIRE(src.verify(ankerl::unordered_dense::verify_level::full));
             if (take_all) {
-                REQUIRE(sparse_index_empty(src));
+                REQUIRE(test::index_is_empty(src));
             }
         }
     }
 
     auto src = map_t(0, merge_src_counting_hash{&calls});
     src.reserve(700000);
-    auto const groups = sparse_groups(src);
-    auto const shift = sparse_shift(src);
+    auto const groups = test::num_groups(src);
+    auto const key = test::steered_keys(src);
     constexpr std::size_t held = 2000;
     for (std::uint64_t i = 0; i < held; ++i) {
-        REQUIRE(src.try_emplace(sparse_key(shift, 0, i, 0x40 + (i % 8)), i).second);
+        REQUIRE(src.try_emplace(key(0, i, 0x40 + (i % 8)), i).second);
     }
     auto hashed = std::size_t{0};
     for (std::size_t i = 0, visits = 0; i < held && visits <= groups; ++i) {
@@ -725,7 +672,7 @@ TEST_CASE_MAP("merge_sparse_source_fallbacks", std::uint64_t, std::uint64_t, mer
     calls = 0;
     dest.merge(src);
     REQUIRE(calls == hashed);
-    REQUIRE(sparse_index_empty(src));
+    REQUIRE(test::index_is_empty(src));
     REQUIRE(dest.verify(ankerl::unordered_dense::verify_level::full));
     REQUIRE(src.verify(ankerl::unordered_dense::verify_level::full));
 }
@@ -733,10 +680,10 @@ TEST_CASE_MAP("merge_sparse_source_fallbacks", std::uint64_t, std::uint64_t, mer
 TEST_CASE_MAP("merge_sparse_source_mutated_key", std::uint64_t, std::uint64_t, test::identity_hash) {
     auto src = map_t();
     src.reserve(10000);
-    auto const shift = sparse_shift(src);
-    auto const k_orig = sparse_key(shift, 5, 1, sparse_fp);
-    auto const k_mut = sparse_key(shift, 4, 1, sparse_fp);
-    auto const extra = sparse_key(shift, 20, 2, 0x22);
+    auto const key = test::steered_keys(src);
+    auto const k_orig = key(5, 1, test::crowded_fp);
+    auto const k_mut = key(4, 1, test::crowded_fp);
+    auto const extra = key(20, 2, 0x22);
     src.try_emplace(k_orig, 1);
     src.try_emplace(extra, 2);
     src.find(k_orig)->first = k_mut;
@@ -748,7 +695,7 @@ TEST_CASE_MAP("merge_sparse_source_mutated_key", std::uint64_t, std::uint64_t, t
     REQUIRE(src.verify(ankerl::unordered_dense::verify_level::full));
     REQUIRE(src.at(k_mut) == 1U);
     REQUIRE(dest.at(extra) == 2U);
-    REQUIRE(src.index().data()[4].m_overflows[sparse_fp & 7U] == 0);
+    REQUIRE(src.index().data()[4].m_overflows[test::crowded_fp & 7U] == 0);
 }
 
 TEST_CASE("merge_sparse_source_hash_throws_before_any_move_or_during_the_final_rebuild") {
@@ -756,7 +703,7 @@ TEST_CASE("merge_sparse_source_hash_throws_before_any_move_or_during_the_final_r
     using dest_t = ankerl::unordered_dense::map<std::uint64_t, std::uint64_t, test::identity_hash>;
     auto remaining = -1;
     auto prototype = src_t(10000, merge_throwing_hash{&remaining});
-    auto const keys = sparse_fixture(sparse_shift(prototype));
+    auto const keys = test::crowded_keys(test::steered_keys(prototype));
     for (std::size_t i = 0; i < keys.size(); ++i) {
         prototype.try_emplace(keys[i], i);
     }
@@ -795,6 +742,28 @@ TEST_CASE("merge_sparse_source_hash_throws_before_any_move_or_during_the_final_r
     }
 }
 
+// The walk over the buffered hashes gives up at a saturated counter too, and the slots it had not come to must not stay
+// in the index: verify() does not see a slot too many, so this reads the index.
+TEST_CASE("merge_sparse_source_saturated_with_a_hash_that_may_throw") {
+    using map_t = ankerl::unordered_dense::map<std::uint64_t, std::uint64_t, merge_throwing_hash>;
+    auto remaining = -1;
+    auto src = map_t(150000, merge_throwing_hash{&remaining});
+    auto dest = map_t(0, merge_throwing_hash{&remaining});
+    auto const key = test::steered_keys(src);
+    constexpr std::size_t held = 16 + 255;
+    for (std::uint64_t i = 0; i < held; ++i) {
+        REQUIRE(src.try_emplace(key(0, i, test::crowded_fp), i).second);
+    }
+    REQUIRE(src.index().data()[0].m_overflows[test::crowded_fp & 7U] == 255);
+    REQUIRE(held < test::num_groups(src) / test::clear_per_entry_groups);
+
+    dest.merge(src);
+    REQUIRE(src.empty());
+    REQUIRE(test::index_is_empty(src));
+    REQUIRE(dest.size() == held);
+    REQUIRE(dest.verify(ankerl::unordered_dense::verify_level::full));
+}
+
 TEST_CASE("merge_sparse_source_throwing_destination_hash") {
     using dest_t = ankerl::unordered_dense::map<std::uint64_t, std::uint64_t, merge_throwing_hash>;
     using src_t = ankerl::unordered_dense::map<std::uint64_t, std::uint64_t, test::identity_hash>;
@@ -807,7 +776,7 @@ TEST_CASE("merge_sparse_source_throwing_destination_hash") {
         }
     }
     auto source = src_t(10000);
-    auto const keys = sparse_fixture(sparse_shift(source));
+    auto const keys = test::crowded_keys(test::steered_keys(source));
     for (std::size_t i = 0; i < keys.size(); ++i) {
         source.try_emplace(keys[i], i);
         if (i % 3 == 0) {

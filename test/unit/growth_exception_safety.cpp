@@ -211,14 +211,15 @@ TEST_CASE("replace_from_another_allocator_that_cannot_allocate_leaves_a_usable_t
 
 // merge() took an element out of the source before it knew that there was room for it.
 TEST_CASE("merge_that_cannot_allocate_loses_nothing") {
-    auto check = [](auto tag) {
+    auto check = [](auto tag, int num, std::size_t reserved) {
         using map_under_test = typename decltype(tag)::type;
         auto failures = 0;
         auto completed = false;
         for (int budget = 0; budget < 1000 && !completed; ++budget) {
             auto target = filled<map_under_test>(16);
             auto source = map_under_test();
-            for (int i = 8; i < 3000; ++i) { // the first eight are in both
+            source.reserve(reserved);
+            for (int i = 8; i < num; ++i) { // the first eight are in both
                 source[i] = i;
             }
             try {
@@ -228,10 +229,10 @@ TEST_CASE("merge_that_cannot_allocate_loses_nothing") {
             } catch (std::bad_alloc const&) {
                 ++failures;
             }
-            REQUIRE(target.size() + source.size() == 3008);
-            require_consistent(target, 3000);
-            require_consistent(source, 3000);
-            for (int i = 0; i < 3000; ++i) {
+            REQUIRE(target.size() + source.size() == static_cast<std::size_t>(num) + 8U);
+            require_consistent(target, num);
+            require_consistent(source, num);
+            for (int i = 0; i < num; ++i) {
                 REQUIRE((target.contains(i) || source.contains(i)));
             }
         }
@@ -239,13 +240,17 @@ TEST_CASE("merge_that_cannot_allocate_loses_nothing") {
         REQUIRE(completed);
     };
     SUBCASE("map") {
-        check(type_tag<bombing_map>{});
+        check(type_tag<bombing_map>{}, 3000, 0);
+    }
+    // The index of the source is emptied at the first key taken, whose own allocation may then fail (#431).
+    SUBCASE("map, sparse source") {
+        check(type_tag<bombing_map>{}, 48, 10000);
     }
     SUBCASE("segmented map") {
-        check(type_tag<bombing_segmented_map>{});
+        check(type_tag<bombing_segmented_map>{}, 3000, 0);
     }
     SUBCASE("deque map") {
-        check(type_tag<map_of<std::deque<pair_t, test::bombing_allocator<pair_t>>>>{});
+        check(type_tag<map_of<std::deque<pair_t, test::bombing_allocator<pair_t>>>>{}, 3000, 0);
     }
 }
 
