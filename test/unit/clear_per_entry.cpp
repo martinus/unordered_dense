@@ -2,13 +2,13 @@
 
 #include <app/doctest.h>
 #include <app/hashers.h>
+#include <app/steered_keys.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -21,9 +21,6 @@
 // these read.
 
 namespace {
-
-// table::clear_per_entry_groups
-constexpr std::size_t clear_k = 16;
 
 constexpr auto sparse = ankerl::unordered_dense::clear_mode::sparse;
 
@@ -53,53 +50,6 @@ struct clear_throwing_hash {
     }
 };
 
-template <typename Map>
-constexpr std::size_t clear_slots = std::tuple_size_v<decltype(Map::bucket_type::m_fingerprints)>;
-
-template <typename Map>
-auto clear_groups(Map const& map) -> std::size_t {
-    return map.bucket_count() / clear_slots<Map>;
-}
-
-// The hash returns the key, so a key spells out where it goes: `home` is the group, the low byte the
-// fingerprint, `id` only makes keys distinct.
-struct clear_key_maker {
-    unsigned shift;
-
-    [[nodiscard]] auto operator()(std::uint64_t home, std::uint64_t id, std::uint64_t fingerprint) const -> std::uint64_t {
-        return (home << shift) | (id << 8U) | fingerprint;
-    }
-};
-
-template <typename Map>
-auto clear_keys(Map const& map) -> clear_key_maker {
-    auto shift = 64U;
-    for (auto groups = clear_groups(map); groups > 1; groups /= 2) {
-        --shift;
-    }
-    return clear_key_maker{shift};
-}
-
-// No fingerprint and no counter set anywhere: what a fresh array and a full reset both are.
-template <typename Map>
-auto index_is_empty(Map const& map) -> bool {
-    auto const idx = map.index();
-    for (std::size_t i = 0; i < idx.size(); ++i) {
-        auto const& block = idx.data()[i];
-        for (auto fp : block.m_fingerprints) {
-            if (fp != 0) {
-                return false;
-            }
-        }
-        for (auto c : block.m_overflows) {
-            if (c != 0) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 // Same fingerprints and counters in every group, and every full slot naming the same key. The value
 // index of an empty slot is never read, so it is not compared.
 template <typename Map>
@@ -125,23 +75,6 @@ auto same_index(Map const& a, Map const& b) -> bool {
     return true;
 }
 
-constexpr std::uint64_t clear_fp = 0x11;
-constexpr std::uint64_t clear_home = 3;
-constexpr std::uint64_t clear_overflowers = 3; // homed in a full group, so placed in the next one
-
-// The keys the table holds when it is cleared, and fills with again afterwards: a full home group,
-// three keys of the same class that overflowed past it, and a few ordinary ones.
-auto clear_survivors(clear_key_maker const& key) -> std::vector<std::uint64_t> {
-    auto keys = std::vector<std::uint64_t>();
-    for (std::uint64_t i = 0; i < 16 + clear_overflowers; ++i) {
-        keys.push_back(key(clear_home, i, clear_fp));
-    }
-    for (std::uint64_t i = 0; i < 5; ++i) {
-        keys.push_back(key(100 + (i * 7), 50 + i, 0x20 + i));
-    }
-    return keys;
-}
-
 // Fills the table with `bulk` keys spread over every group but the survivors' first ten, then the
 // survivors, then erases the bulk keys again unless told to keep them, and clears.
 template <typename Map>
@@ -149,15 +82,15 @@ void grow_shrink_clear_refill(std::size_t bulk, bool keep_bulk) {
     auto map = Map();
     map.reserve(100000);
     auto const buckets = map.bucket_count();
-    auto const groups = clear_groups(map);
-    auto const key = clear_keys(map);
+    auto const groups = test::num_groups(map);
+    auto const key = test::steered_keys(map);
     auto const bulk_key = [&](std::uint64_t i) {
         return key(10 + (i % (groups - 10)), 1000 + i, 0x40 + (i % 64));
     };
     for (std::uint64_t i = 0; i < bulk; ++i) {
         REQUIRE(map.try_emplace(bulk_key(i), i).second);
     }
-    auto const survivors = clear_survivors(key);
+    auto const survivors = test::crowded_keys(key);
     for (std::size_t i = 0; i < survivors.size(); ++i) {
         REQUIRE(map.try_emplace(survivors[i], i).second);
     }
@@ -167,8 +100,8 @@ void grow_shrink_clear_refill(std::size_t bulk, bool keep_bulk) {
         }
     }
     // the home group is full and its counter counts the overflowers
-    REQUIRE(map.index().data()[clear_home].m_overflows[clear_fp & 7U] == clear_overflowers);
-    REQUIRE((map.size() < groups / clear_k) == !keep_bulk);
+    REQUIRE(map.index().data()[test::crowded_home].m_overflows[test::crowded_fp & 7U] == test::crowded_overflowers);
+    REQUIRE((map.size() < groups / test::clear_per_entry_groups) == !keep_bulk);
 
     // one hash per entry, displaced ones included, when emptied entry by entry; none for a reset
     auto const held = map.size();
@@ -179,7 +112,7 @@ void grow_shrink_clear_refill(std::size_t bulk, bool keep_bulk) {
     REQUIRE(map.size() == 0U);
     REQUIRE(map.begin() == map.end());
     REQUIRE(map.bucket_count() == buckets);
-    REQUIRE(index_is_empty(map));
+    REQUIRE(test::index_is_empty(map));
     REQUIRE(!map.contains(survivors.front()));
 
     auto fresh = Map();
@@ -198,8 +131,8 @@ void grow_shrink_clear_refill(std::size_t bulk, bool keep_bulk) {
         REQUIRE(!map.try_emplace(survivors[i], 0).second);
     }
     // misses: one of the crowded class at the crowded home, one elsewhere, one of a bulk key
-    REQUIRE(!map.contains(key(clear_home, 999, clear_fp)));
-    REQUIRE(!map.contains(key(clear_home + 1, 999, clear_fp)));
+    REQUIRE(!map.contains(key(test::crowded_home, 999, test::crowded_fp)));
+    REQUIRE(!map.contains(key(test::crowded_home + 1, 999, test::crowded_fp)));
     REQUIRE(!map.contains(bulk_key(0)));
     auto n = std::size_t{0};
     for (auto const& kv : map) {
@@ -225,9 +158,9 @@ TEST_CASE_MAP("clear_per_entry_leaves_the_index_as_fresh", std::uint64_t, std::u
 TEST_CASE_MAP("clear_per_entry_boundary", std::uint64_t, std::uint64_t, clear_counting_hash) {
     auto map = map_t();
     map.reserve(100000);
-    auto const groups = clear_groups(map);
-    REQUIRE(groups >= clear_k * 4);
-    auto const limit = groups / clear_k;
+    auto const groups = test::num_groups(map);
+    REQUIRE(groups >= test::clear_per_entry_groups * 4);
+    auto const limit = groups / test::clear_per_entry_groups;
     for (auto const n : {limit - 1, limit, std::size_t{1}, limit + 1}) {
         for (std::uint64_t i = 0; i < n; ++i) {
             map.try_emplace(i * UINT64_C(0x9E3779B97F4A7C15), i);
@@ -237,8 +170,8 @@ TEST_CASE_MAP("clear_per_entry_boundary", std::uint64_t, std::uint64_t, clear_co
         map.clear(sparse);
         REQUIRE(g_clear_hashes == (n < limit ? n : 0U));
         REQUIRE(map.empty());
-        REQUIRE(index_is_empty(map));
-        REQUIRE(clear_groups(map) == groups);
+        REQUIRE(test::index_is_empty(map));
+        REQUIRE(test::num_groups(map) == groups);
     }
     for (auto const mode : {0, 1}) {
         for (std::uint64_t i = 0; i < 3; ++i) {
@@ -252,18 +185,18 @@ TEST_CASE_MAP("clear_per_entry_boundary", std::uint64_t, std::uint64_t, clear_co
         }
         REQUIRE(g_clear_hashes == 0U);
         REQUIRE(map.empty());
-        REQUIRE(index_is_empty(map));
-        REQUIRE(clear_groups(map) == groups);
+        REQUIRE(test::index_is_empty(map));
+        REQUIRE(test::num_groups(map) == groups);
     }
 
     // a table of fewer than 16 groups always resets
     auto small = map_t();
     small.try_emplace(1, 1);
-    REQUIRE(clear_groups(small) < clear_k);
+    REQUIRE(test::num_groups(small) < test::clear_per_entry_groups);
     g_clear_hashes = 0;
     small.clear(sparse);
     REQUIRE(g_clear_hashes == 0U);
-    REQUIRE(index_is_empty(small));
+    REQUIRE(test::index_is_empty(small));
 }
 
 // A counter that reached 255 is never decremented again, so emptying the entries one by one cannot
@@ -271,16 +204,16 @@ TEST_CASE_MAP("clear_per_entry_boundary", std::uint64_t, std::uint64_t, clear_co
 TEST_CASE_MAP("clear_per_entry_resets_a_saturated_counter", std::uint64_t, std::uint64_t, test::identity_hash) {
     auto map = map_t();
     map.reserve(150000);
-    auto const key = clear_keys(map);
+    auto const key = test::steered_keys(map);
     for (std::uint64_t i = 0; i < 300; ++i) {
-        REQUIRE(map.try_emplace(key(0, i, clear_fp), i).second);
+        REQUIRE(map.try_emplace(key(0, i, test::crowded_fp), i).second);
     }
-    REQUIRE(map.index().data()[0].m_overflows[clear_fp & 7U] == 255);
-    REQUIRE(map.size() < clear_groups(map) / clear_k);
+    REQUIRE(map.index().data()[0].m_overflows[test::crowded_fp & 7U] == 255);
+    REQUIRE(map.size() < test::num_groups(map) / test::clear_per_entry_groups);
     map.clear(sparse);
-    REQUIRE(index_is_empty(map));
-    REQUIRE(map.try_emplace(key(0, 1, clear_fp), 1).second);
-    REQUIRE(map.index().data()[0].m_overflows[clear_fp & 7U] == 0);
+    REQUIRE(test::index_is_empty(map));
+    REQUIRE(map.try_emplace(key(0, 1, test::crowded_fp), 1).second);
+    REQUIRE(map.index().data()[0].m_overflows[test::crowded_fp & 7U] == 0);
 }
 
 // The saturation test, read through the hash count: 254 entries past the home group is an exact
@@ -291,31 +224,31 @@ TEST_CASE_MAP("clear_per_entry_at_254_and_255", std::uint64_t, std::uint64_t, cl
     for (std::uint64_t const overflowers : {254U, 255U}) {
         auto map = map_t();
         map.reserve(150000);
-        auto const key = clear_keys(map);
+        auto const key = test::steered_keys(map);
         for (std::uint64_t i = 0; i < 16 + overflowers; ++i) {
-            REQUIRE(map.try_emplace(key(0, i, clear_fp), i).second);
+            REQUIRE(map.try_emplace(key(0, i, test::crowded_fp), i).second);
         }
-        REQUIRE(map.index().data()[0].m_overflows[clear_fp & 7U] == overflowers);
-        REQUIRE(map.size() < clear_groups(map) / clear_k);
+        REQUIRE(map.index().data()[0].m_overflows[test::crowded_fp & 7U] == overflowers);
+        REQUIRE(map.size() < test::num_groups(map) / test::clear_per_entry_groups);
         g_clear_hashes = 0;
         map.clear(sparse);
         // the 16 at home pass nothing; with 255 the next one meets the saturated counter
         REQUIRE(g_clear_hashes == (overflowers == 254 ? std::size_t{270} : std::size_t{17}));
-        REQUIRE(index_is_empty(map));
+        REQUIRE(test::index_is_empty(map));
     }
 
     auto map = map_t();
     map.reserve(150000);
-    auto const key = clear_keys(map);
+    auto const key = test::steered_keys(map);
     for (std::uint64_t i = 0; i < 300; ++i) {
-        REQUIRE(map.try_emplace(key(0, i, clear_fp), i).second);
+        REQUIRE(map.try_emplace(key(0, i, test::crowded_fp), i).second);
     }
     for (std::uint64_t i = 36; i < 300; ++i) {
-        REQUIRE(map.erase(key(0, i, clear_fp)) == 1U);
+        REQUIRE(map.erase(key(0, i, test::crowded_fp)) == 1U);
     }
-    REQUIRE(map.index().data()[0].m_overflows[clear_fp & 7U] == 255);
+    REQUIRE(map.index().data()[0].m_overflows[test::crowded_fp & 7U] == 255);
     map.clear(sparse);
-    REQUIRE(index_is_empty(map));
+    REQUIRE(test::index_is_empty(map));
 }
 
 // A key changed in place sends the walk down a sequence its insert never counted in. The group it
@@ -324,13 +257,13 @@ TEST_CASE_MAP("clear_per_entry_at_254_and_255", std::uint64_t, std::uint64_t, cl
 TEST_CASE_MAP("clear_per_entry_with_a_mutated_key", std::uint64_t, std::uint64_t, test::identity_hash) {
     auto map = map_t();
     map.reserve(10000);
-    auto const key = clear_keys(map);
-    map.try_emplace(key(5, 1, clear_fp), 1);
-    map.begin()->first = key(4, 1, clear_fp); // home 4, whose next group is 5
-    REQUIRE(map.size() < clear_groups(map) / clear_k);
+    auto const key = test::steered_keys(map);
+    map.try_emplace(key(5, 1, test::crowded_fp), 1);
+    map.begin()->first = key(4, 1, test::crowded_fp); // home 4, whose next group is 5
+    REQUIRE(map.size() < test::num_groups(map) / test::clear_per_entry_groups);
     map.clear(sparse);
     REQUIRE(map.empty());
-    REQUIRE(index_is_empty(map));
+    REQUIRE(test::index_is_empty(map));
 }
 
 // The throw comes after the full home group and two of the overflowers are already out of the
@@ -340,17 +273,17 @@ TEST_CASE_MAP("clear_per_entry_with_a_mutated_key", std::uint64_t, std::uint64_t
 TEST_CASE_MAP("clear_per_entry_passes_on_a_throwing_hash", std::uint64_t, std::uint64_t, clear_throwing_hash) {
     auto map = map_t();
     map.reserve(10000);
-    auto const survivors = clear_survivors(clear_keys(map));
+    auto const survivors = test::crowded_keys(test::steered_keys(map));
     for (std::size_t i = 0; i < survivors.size(); ++i) {
         map.try_emplace(survivors[i], i);
     }
-    REQUIRE(map.size() < clear_groups(map) / clear_k);
+    REQUIRE(map.size() < test::num_groups(map) / test::clear_per_entry_groups);
     g_clear_hash_throw_in = 18;
     REQUIRE_THROWS_AS(map.clear(sparse), std::runtime_error);
     REQUIRE(g_clear_hash_throw_in == -1);
     REQUIRE(map.empty());
     REQUIRE(map.begin() == map.end());
-    REQUIRE(index_is_empty(map));
+    REQUIRE(test::index_is_empty(map));
     for (std::size_t i = 0; i < survivors.size(); ++i) {
         REQUIRE(map.try_emplace(survivors[i], i).second);
     }
@@ -363,7 +296,7 @@ TEST_CASE_MAP("clear_per_entry_passes_on_a_throwing_hash", std::uint64_t, std::u
     REQUIRE(g_clear_hash_throw_in == 0);
     g_clear_hash_throw_in = -1;
     REQUIRE(map.empty());
-    REQUIRE(index_is_empty(map));
+    REQUIRE(test::index_is_empty(map));
     REQUIRE(map.try_emplace(7, 7).second);
     REQUIRE(map.contains(7));
 }
@@ -374,10 +307,10 @@ TEST_CASE_MAP("clear_per_entry_passes_on_a_throwing_hash", std::uint64_t, std::u
 TEST_CASE_MAP("clear_per_entry_gives_up_after_one_visit_per_group", std::uint64_t, std::uint64_t, clear_counting_hash) {
     auto map = map_t();
     map.reserve(700000);
-    auto const groups = clear_groups(map);
-    auto const key = clear_keys(map);
+    auto const groups = test::num_groups(map);
+    auto const key = test::steered_keys(map);
     constexpr std::size_t n = 2000; // 125 groups deep; every class passes the home group 248 times
-    REQUIRE(n < groups / clear_k);
+    REQUIRE(n < groups / test::clear_per_entry_groups);
     REQUIRE(8 * (n / 16) * ((n / 16) + 1) > groups);
     for (std::uint64_t i = 0; i < n; ++i) {
         REQUIRE(map.try_emplace(key(0, i, 0x40 + (i % 8)), i).second);
@@ -396,8 +329,8 @@ TEST_CASE_MAP("clear_per_entry_gives_up_after_one_visit_per_group", std::uint64_
     map.clear(sparse);
     REQUIRE(g_clear_hashes == hashed);
     REQUIRE(map.empty());
-    REQUIRE(index_is_empty(map));
-    REQUIRE(clear_groups(map) == groups);
+    REQUIRE(test::index_is_empty(map));
+    REQUIRE(test::num_groups(map) == groups);
 
     // the same table a quarter as deep fits the budget and is walked to the end
     for (std::uint64_t i = 0; i < n / 4; ++i) {
@@ -407,7 +340,7 @@ TEST_CASE_MAP("clear_per_entry_gives_up_after_one_visit_per_group", std::uint64_
     g_clear_hashes = 0;
     map.clear(sparse);
     REQUIRE(g_clear_hashes == n / 4);
-    REQUIRE(index_is_empty(map));
+    REQUIRE(test::index_is_empty(map));
     REQUIRE(map.try_emplace(key(0, 1, 0x41), 1).second);
     REQUIRE(map.contains(key(0, 1, 0x41)));
 }
@@ -434,7 +367,7 @@ TEST_CASE_MAP("clear_after_moving_the_keys_out_never_hashes", std::unique_ptr<in
     for (int i = 0; i < 10; ++i) {
         REQUIRE(map.try_emplace(std::make_unique<int>(i), i).second);
     }
-    REQUIRE(map.size() < clear_groups(map) / clear_k); // sparse: clear(clear_mode::sparse) would hash
+    REQUIRE(map.size() < test::num_groups(map) / test::clear_per_entry_groups); // sparse: clear(clear_mode::sparse) would hash
     auto taken = std::vector<std::unique_ptr<int>>();
     for (auto& kv : map) {
         taken.push_back(std::move(kv.first));
@@ -444,7 +377,7 @@ TEST_CASE_MAP("clear_after_moving_the_keys_out_never_hashes", std::unique_ptr<in
     REQUIRE(g_ptr_hashes == 0U);
     REQUIRE(map.empty());
     REQUIRE(map.bucket_count() == buckets);
-    REQUIRE(index_is_empty(map));
+    REQUIRE(test::index_is_empty(map));
     REQUIRE(map.try_emplace(std::make_unique<int>(3), 3).second);
     REQUIRE(map.size() == 1U);
     REQUIRE(*map.begin()->first == 3);

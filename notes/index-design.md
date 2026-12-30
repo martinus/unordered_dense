@@ -161,7 +161,7 @@ Every experiment run on `unordered_dense`'s index, hash, insert path and benchma
   - [`replace()` + `extract()` as the way to unique a vector, and the duplicate rate that turns it over](#replace--extract-as-the-way-to-unique-a-vector-and-the-duplicate-rate-that-turns-it-over) · 2026-09-13 · info
   - [Loading a map from its values and its index: an owning load is 3-17x faster than building at 1M-64M entries and a view costs 0.85 ns per entry to check, but the slot check is most of an owning load, so the owning constructor takes `trust` too](#loading-a-map-from-its-values-and-its-index-an-owning-load-is-3-17x-faster-than-building-at-1m-64m-entries-and-a-view-costs-085-ns-per-entry-to-check-but-the-slot-check-is-most-of-an-owning-load-so-the-owning-constructor-takes-trust-too) · 2026-10-02 · kept
   - [`merge()` makes room before it takes an element: 0.98-1.03 of the instructions](#merge-makes-room-before-it-takes-an-element-098-103-of-the-instructions) · 2026-12-22 · kept
-  - [`merge()` out of a sparse source resets the source's whole index: 109 us to take one entry from a table reserved for a million, 40 to 150 ns from one that fits](#merge-out-of-a-sparse-source-resets-the-sources-whole-index-109-us-to-take-one-entry-from-a-table-reserved-for-a-million-40-to-150-ns-from-one-that-fits) · 2026-12-24 · open
+  - [`merge()` out of a sparse source resets the source's whole index: 109 us to take one entry from a table reserved for a million, 40 to 150 ns from one that fits](#merge-out-of-a-sparse-source-resets-the-sources-whole-index-109-us-to-take-one-entry-from-a-table-reserved-for-a-million-40-to-150-ns-from-one-that-fits) · 2026-12-24 · superseded
   - [A sparse merge clears the source at the first miss and skips the full reset (#431)](#a-sparse-merge-clears-the-source-at-the-first-miss-and-skips-the-full-reset-431) · 2026-12-30 · kept
 - [The hash function](#the-hash-function)
   - [The string hash restructured: independent blocks from 17 to 144 bytes](#the-string-hash-restructured-independent-blocks-from-17-to-144-bytes) · 2026-09-06 · kept
@@ -3898,7 +3898,7 @@ A failed allocation lost the element being moved: `place_element_at` appends the
 
 ### `merge()` out of a sparse source resets the source's whole index: 109 us to take one entry from a table reserved for a million, 40 to 150 ns from one that fits
 
-*2026-12-24 · open · Ryzen 9 7950X, clang 22 and gcc 16, `scripts/ab/merge_sparse_source.cpp`, pinned to core 2, THP madvise, medians of 101 to 1001 rounds, `51fec2d`*
+*2026-12-24 · superseded · Ryzen 9 7950X, clang 22 and gcc 16, `scripts/ab/merge_sparse_source.cpp`, pinned to core 2, THP madvise, medians of 101 to 1001 rounds, `51fec2d`*
 
 `merge()` rebuilds the source's index once when it took at least one element (`drop_tail_and_reindex`), and starts that with `clear_buckets()`, which writes every group. That is right for a source that is about as large as its index. A source that shrank, or was reserved for more than it holds, pays for the largest size it had, as `clear()` did before `clear_mode::sparse` (#381).
 
@@ -3964,6 +3964,44 @@ The middle half of the paired ratios straddled 1 in 23 of 24 cells. The exceptio
 At a million reserved and 1000 held, taking one falls from 98-110 us to 5.7-6.2 us. For two or sixteen entries the clock resolves the cost of the full reset but tells little about the cost of the walk itself.
 
 At 100000 reserved the same 1000 entries are above the sparse threshold. The clang time there went from 8.7 to 13.7 us. Repeating that cell alone for 21 alternating pairs gave a median ratio of 1.018, with the baseline itself ranging from 10.5 to 62.3 us. No dense slowdown over 5% repeated. Smaller effects are hard to separate from run-to-run variation on this host.
+
+**Later (2026-12-30), the same on the 7950X, and the flag out of the loop.** Ryzen 9 7950X at a fixed 3.9 GHz, gcc 16.2 and clang 23.1, core 2, THP madvise. The sparse table reproduces, one entry taken, ns per merge, median of three runs:
+
+| held | reserved for | gcc main | gcc new | clang main | clang new |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 1,000,000 | 108,740 | 60 | 108,150 | 60 |
+| 16 | 1,000,000 | 108,860 | 180 | 108,151 | 160 |
+| 1000 | 100,000 | 10,320 | 10,280 | 10,790 | 11,190 |
+| 1000 | 1,000,000 | 112,750 | 6,151 | 112,560 | 6,730 |
+| 1000 | 4,000,000 | 1,056,221 | 6,450 | 1,107,562 | 7,010 |
+
+The dense source did pay for the first version: it asked `if (sparse)` at every miss, 3 instructions per element taken (2 for gcc's strings). Now the limit that the walk compares `size()` with anyway starts at zero, so the first miss takes the cold branch of the growth and the loop has no check of its own. The index of every source, dense or sparse, is emptied there, which leaves one flag, and nothing to repair as long as it is not set. `merge.cpp` at 4000 integers, instructions per element of the whole process at 0% / 50% / 90% overlap:
+
+| compiler | main | flag in the loop | limit from zero |
+|---|---:|---:|---:|
+| gcc | 438.33 / 378.92 / 380.47 | 441.27 / 380.40 / 380.77 | 438.32 / 378.91 / 380.48 |
+| clang | 463.30 / 413.86 / 419.03 | 466.27 / 414.85 / 418.43 | 463.31 / 413.87 / 419.03 |
+
+Time over main, `uint64_t`, median of 11 interleaved rounds, below 1 is faster, default alignment and `-falign-functions=32`:
+
+| compiler | entries | overlap | flag in the loop | limit from zero |
+|---|---:|---:|---:|---:|
+| gcc | 4,000 | 0% | 1.024 1.036 | 0.982 0.996 |
+| gcc | 4,000 | 50% | 1.040 1.030 | 1.008 1.004 |
+| gcc | 4,000 | 90% | 0.991 1.005 | 1.013 1.025 |
+| gcc | 200,000 | 0% | 1.016 1.008 | 0.977 0.980 |
+| gcc | 200,000 | 50% | 1.005 0.995 | 0.967 0.989 |
+| gcc | 200,000 | 90% | 1.015 1.005 | 0.990 1.005 |
+| clang | 4,000 | 0% | 1.039 0.994 | 0.970 0.990 |
+| clang | 4,000 | 50% | 1.077 0.982 | 1.013 0.994 |
+| clang | 4,000 | 90% | 1.062 0.946 | 1.007 0.999 |
+| clang | 200,000 | 0% | 1.031 1.025 | 1.034 1.015 |
+| clang | 200,000 | 50% | 1.002 1.015 | 1.021 1.002 |
+| clang | 200,000 | 90% | 1.009 1.003 | 0.997 1.005 |
+
+Strings are within 1.5% of main in all twelve cells (default alignment, 4,000 and 200,000 entries). Most of clang's 4-8% was layout, it is gone at the other alignment; the instructions were not. A template parameter for the sparse walk instead of the flag gave clang its count back and cost gcc 8 instructions per element at 0% overlap.
+
+What this says and does not say: emptying a dense index at the first miss and not right before the rebuild costs nothing measurable at these sizes. Nothing above 200,000 entries was timed.
 
 ## The hash function
 
